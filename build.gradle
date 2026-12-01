@@ -40,14 +40,10 @@ if (hasProperty('mavenCentral')) {
 
                 repositories {
                     maven {
-                        // Sonatype's OSSRH-compatible endpoint for plain maven-publish. Uploads stay
-                        // invisible to the Central Portal until publish-maven-central.yml transfers them.
-                        name = 'MavenCentral'
-                        url = uri('https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/')
-                        credentials {
-                            username = System.getenv('GB_SONATYPE_USERNAME')
-                            password = System.getenv('GB_SONATYPE_PASSWORD')
-                        }
+                        // A local directory in Maven repository layout. publish-maven-central.yml zips
+                        // it and uploads it to Sonatype's Central Portal as one deployment.
+                        name = 'MavenCentralBundle'
+                        url = rootProject.layout.buildDirectory.dir('maven-central-bundle')
                     }
                 }
             }
