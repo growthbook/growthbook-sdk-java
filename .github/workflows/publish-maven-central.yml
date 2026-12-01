@@ -1,0 +1,120 @@
+# Publishes every module to Maven Central as io.growthbook.sdk:*. release-please.yml calls this
+# after it creates a release; run it manually with a release tag to retry a failed publish.
+name: Publish to Maven Central
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Release tag to publish, such as 0.13.1. Defaults to the branch the run starts from.
+        required: false
+        type: string
+      drop_open_uploads:
+        description: Drop uploads a failed run left open at Sonatype before publishing. Only when no other io.growthbook.sdk release (Java or Kotlin) is running.
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish to Maven Central
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Empty, the default, for release runs
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Maven Central releases are permanent and its release repository rejects snapshots.
+      - name: Refuse snapshot versions
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          echo "Version: $version"
+          case "$version" in
+            *-SNAPSHOT) echo "::error::$version is a snapshot; publish from a release tag"; exit 1 ;;
+          esac
+
+      # Plain maven-publish uploads land in a Sonatype staging repository that the Central Portal
+      # can't see until it is transferred. Sonatype files each upload under the IP it came from and
+      # a runner's requests don't always leave from one IP, so uploads are found from any IP and
+      # transferred by key. publishing_type=automatic releases to Maven Central once Sonatype's
+      # validation passes. https://central.sonatype.org/publish/publish-portal-ossrh-staging-api/
+      - name: Build, sign, upload and transfer to Maven Central
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PRIVATE_PASSWORD: ${{ secrets.GPG_PRIVATE_PASSWORD }}
+          GB_SONATYPE_USERNAME: ${{ secrets.GB_SONATYPE_USERNAME }}
+          GB_SONATYPE_PASSWORD: ${{ secrets.GB_SONATYPE_PASSWORD }}
+          DROP_OPEN_UPLOADS: ${{ inputs.drop_open_uploads }}
+        run: |
+          api=https://ossrh-staging-api.central.sonatype.com/manual
+          token=$(printf '%s:%s' "$GB_SONATYPE_USERNAME" "$GB_SONATYPE_PASSWORD" | base64 | tr -d '\n')
+          echo "::add-mask::$token"
+          # The logs are public, so hide IP addresses
+          redact() { sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/<ip>/g'; }
+
+          # Prints the key of every io.growthbook.sdk upload that hasn't been transferred yet.
+          open_uploads() {
+            local status
+            status=$(curl -s -o repositories.json -w '%{http_code}' \
+              -H "Authorization: Bearer $token" \
+              "$api/search/repositories?ip=any&profile_id=io.growthbook.sdk&state=open")
+            if [ "$status" != "200" ]; then
+              echo "Search: HTTP $status" >&2
+              redact < repositories.json >&2
+              return 1
+            fi
+            jq -r '.repositories[].key' repositories.json
+          }
+
+          # $1 is the HTTP method, $2 the action (upload or drop), $3 the repository key and
+          # $4 an optional query string. Keys contain slashes.
+          repository_request() {
+            local encoded status
+            encoded=$(jq -rn --arg key "$3" '$key | @uri')
+            status=$(curl -s -o response.json -w '%{http_code}' -X "$1" \
+              -H "Authorization: Bearer $token" \
+              "$api/$2/repository/$encoded${4:-}")
+            echo "$2 $(printf '%s' "$3" | redact): HTTP $status"
+            redact < response.json
+            echo
+            [ "${status:0:1}" = "2" ]
+          }
+
+          # The namespace is shared with the Kotlin SDK and every open upload gets transferred
+          # below, so one left over from a failed run, or from a release still in flight, would
+          # be shipped along with this one.
+          leftover=$(open_uploads)
+          if [ -n "$leftover" ]; then
+            if [ "$DROP_OPEN_UPLOADS" != "true" ]; then
+              echo "::error::An io.growthbook.sdk upload is already open. If no other release is running, rerun with drop_open_uploads."
+              printf '%s\n' "$leftover" | redact
+              exit 1
+            fi
+            while IFS= read -r key; do
+              repository_request DELETE drop "$key"
+            done <<< "$leftover"
+          fi
+
+          ./gradlew -PmavenCentral publishAllPublicationsToMavenCentralRepository
+
+          keys=$(open_uploads)
+          if [ -z "$keys" ]; then
+            echo "::error::No open upload found after publishing"
+            exit 1
+          fi
+          failed=0
+          while IFS= read -r key; do
+            repository_request POST upload "$key" '?publishing_type=automatic' || failed=1
+          done <<< "$keys"
+          exit $failed
