@@ -676,6 +676,8 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     private final AtomicBoolean sseReconnectScheduled = new AtomicBoolean(false);
     private final AtomicBoolean sseConnected = new AtomicBoolean(false);
     private final AtomicInteger sseRetryAttempts = new AtomicInteger(0);
+    /** Attempt number whose delay applies when reconnecting after an opened stream ends. */
+    private static final int FIRST_RETRY_ATTEMPT = 2;
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
     private final Object initLock = new Object();
 
@@ -877,18 +879,22 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     /**
      * Reconnects after an opened stream ended, e.g. a proxy enforcing a maximum stream duration.
      * This is routine, so it is not counted as a failed attempt: a clean close is logged at DEBUG,
-     * an interruption at INFO with its cause. The reconnect still waits the policy's initial delay
-     * so a server that ends every stream immediately cannot drive a tight reconnect loop.
+     * an interruption at INFO with its cause. The reconnect still waits the policy's first retry
+     * delay (initial delay capped by max delay) so a server that ends every stream immediately
+     * cannot drive a tight reconnect loop.
      *
      * @param interruptionCause cause when the stream was cut by an I/O error, {@code null} for a clean close
      */
     private synchronized void scheduleSseReconnectAfterClose(Boolean retryOnFailure, @Nullable String interruptionCause) {
-        if (!tryReserveSseReconnect(retryOnFailure)) {
+        String endReason = interruptionCause == null
+                ? "stream closed by the server"
+                : "stream interrupted (" + interruptionCause + ")";
+        if (!tryReserveSseReconnect(retryOnFailure, endReason)) {
             return;
         }
 
         this.sseRetryAttempts.set(0);
-        long delayMillis = this.retryPolicy.getInitialDelay().toMillis();
+        long delayMillis = reconnectDelayAfterOpenedStreamMillis();
         if (interruptionCause == null) {
             log.debug("SSE stream closed by the server. Reconnecting in {}ms.", delayMillis);
         } else {
@@ -897,13 +903,17 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         submitSseReconnect(retryOnFailure, delayMillis);
     }
 
+    private long reconnectDelayAfterOpenedStreamMillis() {
+        return this.retryPolicy.getDelayMillisBeforeAttempt(FIRST_RETRY_ATTEMPT);
+    }
+
     /**
      * Reconnects after a failed connection attempt, counting it against the retry policy.
      *
      * @param failureCause human-readable cause (HTTP status and/or exception) included in the log
      */
     private synchronized void scheduleSseReconnectAfterFailure(Boolean retryOnFailure, String failureCause) {
-        if (!tryReserveSseReconnect(retryOnFailure)) {
+        if (!tryReserveSseReconnect(retryOnFailure, "connection failed (" + failureCause + ")")) {
             return;
         }
 
@@ -928,10 +938,19 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         submitSseReconnect(retryOnFailure, delayMillis);
     }
 
-    private boolean tryReserveSseReconnect(Boolean retryOnFailure) {
-        return Boolean.TRUE.equals(retryOnFailure)
-                && !this.shuttingDown.get()
-                && this.sseReconnectScheduled.compareAndSet(false, true);
+    /**
+     * @param endReason how the stream ended, logged when SSE stops because reconnects are disabled
+     * @return whether the caller now owns the single pending reconnect
+     */
+    private boolean tryReserveSseReconnect(Boolean retryOnFailure, String endReason) {
+        if (this.shuttingDown.get()) {
+            return false;
+        }
+        if (!Boolean.TRUE.equals(retryOnFailure)) {
+            log.warn("SSE {}. Reconnect on failure is disabled, so SSE updates have stopped.", endReason);
+            return false;
+        }
+        return this.sseReconnectScheduled.compareAndSet(false, true);
     }
 
     private static String describeSseFailure(@Nullable Throwable throwable, @Nullable Response response) {

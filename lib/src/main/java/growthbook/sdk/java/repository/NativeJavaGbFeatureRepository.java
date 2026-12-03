@@ -73,6 +73,8 @@ import java.util.concurrent.locks.ReentrantLock;
 public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
     private static final String ENABLED = "enabled";
     private static final int QUANTITY_TO_CUT_SSE = 5;
+    /** Attempt number whose delay applies when reconnecting after an opened stream ends. */
+    private static final int FIRST_RETRY_ATTEMPT = 2;
     private static final String FILE_NAME_FOR_CACHE = "FEATURE_CACHE.json";
     private static final String CACHE_KEY_PREFIX = "FEATURE_CACHE_";
     public static final String FILE_PATH_FOR_CACHE = "src/main/resources";
@@ -828,7 +830,11 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
     private void runSseLoop(Boolean retryOnFailure) {
         while (!shuttingDown.get()) {
             SseStreamResult result = consumeSseStream();
-            if (!Boolean.TRUE.equals(retryOnFailure) || shuttingDown.get()) {
+            if (shuttingDown.get()) {
+                return;
+            }
+            if (!Boolean.TRUE.equals(retryOnFailure)) {
+                log.warn("SSE {}. Reconnect on failure is disabled, so SSE updates have stopped.", describeStreamEnd(result));
                 return;
             }
 
@@ -905,15 +911,15 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
      *
      * <p>A stream that opened and then ended, cleanly or not, is routine (e.g. a proxy's maximum
      * stream duration or a load balancer's idle timeout): it resets the failure count and waits the
-     * policy's initial delay, which also prevents a tight loop. Only failed attempts count against
-     * the retry policy.
+     * policy's first retry delay (initial delay capped by max delay), which also prevents a tight
+     * loop. Only failed attempts count against the retry policy.
      *
      * @return delay in milliseconds, or {@code -1} when retries are exhausted
      */
     private long nextSseReconnectDelayMillis(SseStreamResult result) {
         if (result.getOutcome() != SseStreamOutcome.FAILED) {
             sseFailedAttempts.set(0);
-            long delayMillis = retryPolicy.getInitialDelay().toMillis();
+            long delayMillis = retryPolicy.getDelayMillisBeforeAttempt(FIRST_RETRY_ATTEMPT);
             if (result.getOutcome() == SseStreamOutcome.CLOSED_NORMALLY) {
                 log.debug("SSE stream closed by the server. Reconnecting in {}ms.", delayMillis);
             } else {
@@ -939,6 +945,17 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
                 delayMillis
         );
         return delayMillis;
+    }
+
+    private static String describeStreamEnd(SseStreamResult result) {
+        switch (result.getOutcome()) {
+            case CLOSED_NORMALLY:
+                return "stream closed by the server";
+            case INTERRUPTED:
+                return "stream interrupted (" + result.getCause() + ")";
+            default:
+                return "connection failed (" + result.getCause() + ")";
+        }
     }
 
     private static boolean isEventStream(@Nullable String contentType) {

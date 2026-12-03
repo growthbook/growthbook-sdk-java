@@ -160,6 +160,35 @@ class NativeJavaGbFeatureRepositorySseReconnectTest {
     }
 
     @Test
+    @DisplayName("Verify: the reconnect delay after an opened stream ends is capped by maxDelay")
+    void reconnectDelayAfterOpenedStreamIsCappedByMaxDelay() throws Exception {
+        // Given
+        NativeJavaGbFeatureRepository repository = repository(3, Duration.ofMinutes(1), Duration.ofSeconds(1));
+
+        // When
+        long afterNormalClose = nextSseReconnectDelayMillis(repository, result("closedNormally"));
+        long afterInterruption = nextSseReconnectDelayMillis(repository, result("interrupted", "connection reset"));
+
+        // Then
+        assertEquals(1000L, afterNormalClose);
+        assertEquals(1000L, afterInterruption);
+    }
+
+    @Test
+    @DisplayName("Verify: without reconnect-on-failure the SSE loop stops after the first failed attempt")
+    void sseLoopWithoutRetryStopsAfterFirstFailure() throws Exception {
+        // Given
+        stubStream(aResponse().withStatus(503));
+        NativeJavaGbFeatureRepository repository = repository(3, Duration.ZERO);
+
+        // When
+        runSseLoop(repository, false);
+
+        // Then
+        wireMock.verify(1, getRequestedFor(urlPathMatching(STREAM_PATH)));
+    }
+
+    @Test
     @DisplayName("Verify: the SSE loop stops after the retry policy's attempts when every attempt fails")
     void sseLoopStopsAfterMaxAttempts() throws Exception {
         // Given
@@ -207,12 +236,16 @@ class NativeJavaGbFeatureRepositorySseReconnectTest {
     }
 
     private NativeJavaGbFeatureRepository repository(int maxAttempts, Duration initialDelay) {
+        return repository(maxAttempts, initialDelay, Duration.ofSeconds(16));
+    }
+
+    private NativeJavaGbFeatureRepository repository(int maxAttempts, Duration initialDelay, Duration maxDelay) {
         return NativeJavaGbFeatureRepository.builder()
                 .apiHost("http://localhost:" + wireMock.port())
                 .clientKey(CLIENT_KEY)
                 .refreshStrategy(FeatureRefreshStrategy.SERVER_SENT_EVENTS)
                 .isCacheDisabled(true)
-                .retryPolicy(new FeatureFetchRetryPolicy(maxAttempts, initialDelay, Duration.ofSeconds(16)))
+                .retryPolicy(new FeatureFetchRetryPolicy(maxAttempts, initialDelay, maxDelay))
                 .build();
     }
 

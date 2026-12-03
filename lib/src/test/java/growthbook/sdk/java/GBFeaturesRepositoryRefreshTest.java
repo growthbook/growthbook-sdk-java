@@ -370,6 +370,40 @@ class GBFeaturesRepositoryRefreshTest {
     }
 
     @Test
+    void sseNormalCloseReconnectDelayIsCappedByMaxDelay() throws Exception {
+        GBFeaturesRepository repository = GBFeaturesRepository.builder()
+                .apiHost("http://localhost")
+                .clientKey("sdk-abc123")
+                .isCacheDisabled(true)
+                .retryPolicy(new FeatureFetchRetryPolicy(3, Duration.ofHours(1), Duration.ofSeconds(1)))
+                .build();
+
+        try {
+            Method method = GBFeaturesRepository.class.getDeclaredMethod("reconnectDelayAfterOpenedStreamMillis");
+            method.setAccessible(true);
+
+            assertEquals(1000L, method.invoke(repository));
+        } finally {
+            repository.shutdown();
+        }
+    }
+
+    @Test
+    void sseFailureDoesNotReconnectWhenRetryOnFailureIsDisabled() throws Exception {
+        GBFeaturesRepository repository = repositoryWithSlowSseRetryPolicy(3);
+
+        try {
+            invokeOnSseStreamFailed(repository, false, false, new IOException("connection refused"), null);
+
+            assertEquals(0, getSseRetryAttempts(repository).get());
+            assertFalse(getSseReconnectScheduled(repository).get());
+            assertNull(getField(repository, "sseRetryScheduler"));
+        } finally {
+            repository.shutdown();
+        }
+    }
+
+    @Test
     void sseFailureDescriptionIncludesStatusAndException() throws Exception {
         Response response = new Response.Builder()
                 .request(new Request.Builder().url("http://localhost").build())
@@ -453,10 +487,20 @@ class GBFeaturesRepositoryRefreshTest {
             Throwable throwable,
             Response response
     ) throws Exception {
+        invokeOnSseStreamFailed(repository, true, streamOpened, throwable, response);
+    }
+
+    private static void invokeOnSseStreamFailed(
+            GBFeaturesRepository repository,
+            boolean retryOnFailure,
+            boolean streamOpened,
+            Throwable throwable,
+            Response response
+    ) throws Exception {
         Method method = GBFeaturesRepository.class.getDeclaredMethod(
                 "onSseStreamFailed", Boolean.class, boolean.class, Throwable.class, Response.class);
         method.setAccessible(true);
-        method.invoke(repository, true, streamOpened, throwable, response);
+        method.invoke(repository, retryOnFailure, streamOpened, throwable, response);
     }
 
     private static String invokeDescribeSseFailure(Throwable throwable, Response response) throws Exception {
