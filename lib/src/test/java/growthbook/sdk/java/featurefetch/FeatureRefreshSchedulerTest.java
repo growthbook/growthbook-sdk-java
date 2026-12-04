@@ -2,6 +2,7 @@ package growthbook.sdk.java.featurefetch;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -108,6 +109,9 @@ class FeatureRefreshSchedulerTest {
         Thread third = threads.poll(AWAIT_SECONDS, TimeUnit.SECONDS);
 
         // Then
+        assertNotNull(first);
+        assertNotNull(second);
+        assertNotNull(third);
         assertSame(first, second);
         assertSame(first, third);
     }
