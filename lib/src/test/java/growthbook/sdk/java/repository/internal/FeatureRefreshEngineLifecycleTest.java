@@ -154,6 +154,30 @@ class FeatureRefreshEngineLifecycleTest {
     }
 
     @Test
+    @DisplayName("Fetches on SSE initialization and opens the events stream even when cached features are fresh")
+    void fetchesOnSseInitializationDespiteFreshCache() throws Exception {
+        // Given
+        FeatureRefreshEngine engine = wire(builder()
+                .strategy(FeatureRefreshStrategy.SERVER_SENT_EVENTS)
+                .backgroundFetchInterval(Duration.ofHours(1))
+                .build());
+        cacheManager.saveContent(ENDPOINTS.cacheKey(), BODY);
+        cacheManager.updatedAtMillis.put(ENDPOINTS.cacheKey(), clock.millis());
+        transport.respond(ok(OTHER_BODY, sseEnabled()));
+
+        // When
+        engine.initialize(false);
+
+        // Then
+        assertEquals(Collections.singletonList(ENDPOINTS.features()), transport.getUrls);
+        assertEquals(FeatureRefreshStrategy.SERVER_SENT_EVENTS, engine.strategy());
+        assertTrue(engine.isSseAllowed());
+        assertEquals(Collections.singletonList(ENDPOINTS.events()), transport.eventUrls);
+        assertEquals(OTHER_FEATURES_JSON, engine.snapshot().getFeaturesJson());
+        engine.shutdown();
+    }
+
+    @Test
     @DisplayName("Posts the configured body to the remote evaluation endpoint on initialize")
     void postsConfiguredBodyToRemoteEvalEndpointOnInitialize() throws Exception {
         // Given

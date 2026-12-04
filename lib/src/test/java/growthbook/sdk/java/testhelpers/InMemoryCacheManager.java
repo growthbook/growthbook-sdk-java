@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class InMemoryCacheManager implements GbCacheManager {
 
     public final Map<String, String> store = new ConcurrentHashMap<>();
+    /** Last-updated timestamps to report per key; a key without one reports {@code null}. */
+    public final Map<String, Long> updatedAtMillis = new ConcurrentHashMap<>();
     private final AtomicInteger saveCount = new AtomicInteger();
     private volatile boolean cleared;
 
@@ -27,9 +29,15 @@ public final class InMemoryCacheManager implements GbCacheManager {
     }
 
     @Override
+    public Long getLastUpdatedMillis(String key) {
+        return updatedAtMillis.get(key);
+    }
+
+    @Override
     public void clearCache() {
         cleared = true;
         store.clear();
+        updatedAtMillis.clear();
     }
 
     public int saveCount() {
