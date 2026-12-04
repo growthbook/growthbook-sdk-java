@@ -19,6 +19,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@link Handler}, and reconnects with the retry policy's backoff when it ends, on a daemon
  * scheduler. Heartbeats are ignored; an event without a usable payload signals that features
  * changed. Thread-safe.
+ *
+ * <p>The retry count is reset only once a stream delivers an event, heartbeats included. A
+ * server that accepts the connection and closes it without sending anything therefore uses up
+ * the retry policy's attempts instead of being reconnected forever.
  */
 @Slf4j
 public final class SseSession {
@@ -147,20 +151,18 @@ public final class SseSession {
         @Override
         public void onOpen() {
             connected.set(true);
-            retryAttempts.set(0);
             reconnectScheduled.set(false);
         }
 
         @Override
         public void onEvent(@Nullable String type, String data) {
+            retryAttempts.set(0);
             if (SseEventPayloadValidator.isHeartbeatEvent(type)) {
                 return;
             }
             try {
                 if (SseEventPayloadValidator.isValidFeaturePayload(type, data)) {
                     handler.onFeatures(data);
-                    retryAttempts.set(0);
-                    reconnectScheduled.set(false);
                 } else {
                     handler.onFeaturesChanged();
                 }
