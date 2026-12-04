@@ -30,6 +30,7 @@ import growthbook.sdk.java.repository.GBFeaturesRepository;
 import growthbook.sdk.java.sandbox.CacheMode;
 
 import javax.annotation.Nullable;
+import java.time.Clock;
 
 /**
  * Provides read-only diagnostic snapshots from a multi-user {@code GrowthBookClient}.
@@ -60,6 +61,7 @@ public final class GrowthBookClientDiagnosticsProvider implements DiagnosticsPro
 
     private final Options options;
     private final ClientState clientState;
+    private final Clock clock;
     private final ErrorDiagnosticsMapper errorDiagnosticsMapper = new ErrorDiagnosticsMapper();
     private final ConfigDiagnosticsMapper configDiagnosticsMapper = new ConfigDiagnosticsMapper();
     private final FeatureDiagnosticsMapper featureDiagnosticsMapper = new FeatureDiagnosticsMapper();
@@ -67,8 +69,17 @@ public final class GrowthBookClientDiagnosticsProvider implements DiagnosticsPro
     private final StreamingStateResolveHelper streamingStateResolver = new StreamingStateResolveHelper();
 
     public GrowthBookClientDiagnosticsProvider(Options options, ClientState clientState) {
+        this(options, clientState, Clock.systemUTC());
+    }
+
+    /**
+     * @param clock time source for {@link Diagnostics#getGeneratedAtMillis()} and the ages and
+     *              expiry offsets measured from it
+     */
+    public GrowthBookClientDiagnosticsProvider(Options options, ClientState clientState, Clock clock) {
         this.options = options;
         this.clientState = clientState;
+        this.clock = clock;
     }
 
     @Override
@@ -80,7 +91,7 @@ public final class GrowthBookClientDiagnosticsProvider implements DiagnosticsPro
     private DiagnosticsCollectionContext collectionContext() {
         GBFeaturesRepository repository = this.clientState.currentRepository();
         return DiagnosticsCollectionContext.builder()
-                .generatedAtMillis(System.currentTimeMillis())
+                .generatedAtMillis(this.clock.millis())
                 .repository(repository)
                 .secretMasker(DiagnosticsSecretMasker.from(this.options, repository))
                 .build();

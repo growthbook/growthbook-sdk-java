@@ -27,6 +27,9 @@ import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.repository.FeatureRefreshStrategy;
 import growthbook.sdk.java.repository.GBFeaturesRepository;
 import growthbook.sdk.java.sandbox.CacheMode;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -41,6 +44,8 @@ import org.mockito.MockedStatic;
 class GrowthBookClientDiagnosticsTest {
 
     private static final String FETCH_ERROR_MESSAGE = "temporary outage for custom_key";
+    private static final long NOW_MILLIS = Instant.parse("2026-01-15T10:00:00Z").toEpochMilli();
+    private static final Clock CLOCK = Clock.fixed(Instant.ofEpochMilli(NOW_MILLIS), ZoneOffset.UTC);
 
     private MockedStatic<GBFeaturesRepository> repositoryStatics;
     private GBFeaturesRepository repository;
@@ -63,13 +68,13 @@ class GrowthBookClientDiagnosticsTest {
     @DisplayName("Reports a not-ready client with masked configuration before initialization")
     void reportsNotReadyClientBeforeInitialization() {
         // Given
-        GrowthBookClient client = new GrowthBookClient(createDefaultOptions());
+        GrowthBookClient client = new GrowthBookClient(createDefaultOptions(), CLOCK);
 
         // When
         Diagnostics diagnostics = client.getDiagnostics();
 
         // Then
-        assertTrue(diagnostics.getGeneratedAtMillis() > 0);
+        assertEquals(NOW_MILLIS, diagnostics.getGeneratedAtMillis());
         assertEquals(Version.SDK_VERSION, diagnostics.getSdk().getVersion());
         assertEquals(DiagnosticsHealthState.NOT_READY, diagnostics.getHealth().getState());
         assertEquals(Collections.singletonList(DiagnosticsIssueCode.CLIENT_NOT_INITIALIZED), issueCodes(diagnostics));
@@ -121,7 +126,7 @@ class GrowthBookClientDiagnosticsTest {
     @DisplayName("Serializes diagnostics with the masked client key and without any key in clear")
     void serializesDiagnosticsWithoutKeysInClear() {
         // Given
-        GrowthBookClient client = new GrowthBookClient(createDefaultOptions());
+        GrowthBookClient client = new GrowthBookClient(createDefaultOptions(), CLOCK);
 
         // When
         String json = client.getDiagnostics().toJson();
@@ -137,10 +142,9 @@ class GrowthBookClientDiagnosticsTest {
     @DisplayName("Reports the repository's feature, refresh, cache and streaming state after initialization")
     void reportsRepositoryStateAfterInitialization() {
         // Given
-        long nowMillis = System.currentTimeMillis();
-        long lastFetchMillis = nowMillis - TimeUnit.SECONDS.toMillis(1);
-        long expiresAtSeconds = TimeUnit.MILLISECONDS.toSeconds(nowMillis + TimeUnit.SECONDS.toMillis(60));
-        long cacheUpdatedMillis = nowMillis - 500L;
+        long lastFetchMillis = NOW_MILLIS - TimeUnit.SECONDS.toMillis(1);
+        long expiresAtSeconds = TimeUnit.MILLISECONDS.toSeconds(NOW_MILLIS + TimeUnit.SECONDS.toMillis(60));
+        long cacheUpdatedMillis = NOW_MILLIS - 500L;
         when(repository.getLastSuccessfulFetchAtMillis()).thenReturn(lastFetchMillis);
         when(repository.getExpiresAt()).thenReturn(expiresAtSeconds);
         when(repository.getCacheLastUpdatedMillis()).thenReturn(cacheUpdatedMillis);
@@ -150,7 +154,7 @@ class GrowthBookClientDiagnosticsTest {
         Diagnostics diagnostics = client.getDiagnostics();
 
         // Then
-        long generatedAt = diagnostics.getGeneratedAtMillis();
+        assertEquals(NOW_MILLIS, diagnostics.getGeneratedAtMillis());
         assertEquals(DiagnosticsHealthState.READY, diagnostics.getHealth().getState());
         assertEquals(Collections.<DiagnosticsIssueCode>emptyList(), issueCodes(diagnostics));
         assertEquals("https://custom.growthbook.io", diagnostics.getConfig().getApiHost());
@@ -176,9 +180,9 @@ class GrowthBookClientDiagnosticsTest {
                 diagnostics.getFeatures().getKeys().getSha256());
         assertEquals(FeatureRefreshStrategy.STALE_WHILE_REVALIDATE, diagnostics.getRefresh().getStrategy());
         assertEquals(Long.valueOf(lastFetchMillis), diagnostics.getRefresh().getLastSuccessfulRefreshAtMillis());
-        assertEquals(Long.valueOf(generatedAt - lastFetchMillis), diagnostics.getRefresh().getLastSuccessfulRefreshAgeMillis());
+        assertEquals(Long.valueOf(1000L), diagnostics.getRefresh().getLastSuccessfulRefreshAgeMillis());
         assertEquals(Long.valueOf(expiresAtSeconds * 1000L), diagnostics.getRefresh().getNextCacheExpiresAtMillis());
-        assertEquals(Long.valueOf(expiresAtSeconds * 1000L - generatedAt), diagnostics.getRefresh().getMillisUntilCacheExpiry());
+        assertEquals(Long.valueOf(60_000L), diagnostics.getRefresh().getMillisUntilCacheExpiry());
         assertFalse(diagnostics.getRefresh().isStale());
         assertEquals(1L, diagnostics.getRefresh().getSuccessCount());
         assertEquals(0L, diagnostics.getRefresh().getFailureCount());
@@ -189,7 +193,7 @@ class GrowthBookClientDiagnosticsTest {
         assertTrue(diagnostics.getCache().isEnabled());
         assertEquals(CacheState.AVAILABLE, diagnostics.getCache().getState());
         assertEquals(cacheUpdatedMillis, diagnostics.getCache().getLastUpdatedMillis());
-        assertEquals(Long.valueOf(generatedAt - cacheUpdatedMillis), diagnostics.getCache().getAgeMillis());
+        assertEquals(Long.valueOf(500L), diagnostics.getCache().getAgeMillis());
         assertEquals(StreamingState.DISABLED, diagnostics.getStreaming().getState());
         assertEquals(0, diagnostics.getStreaming().getReconnectAttempts());
     }
@@ -213,9 +217,8 @@ class GrowthBookClientDiagnosticsTest {
     @DisplayName("Reports degraded health when the feature data has expired")
     void reportsDegradedHealthForExpiredFeatureData() {
         // Given
-        long nowMillis = System.currentTimeMillis();
-        long expiresAtSeconds = TimeUnit.MILLISECONDS.toSeconds(nowMillis - TimeUnit.SECONDS.toMillis(1));
-        when(repository.getLastSuccessfulFetchAtMillis()).thenReturn(nowMillis - TimeUnit.MINUTES.toMillis(5));
+        long expiresAtSeconds = TimeUnit.MILLISECONDS.toSeconds(NOW_MILLIS - TimeUnit.SECONDS.toMillis(1));
+        when(repository.getLastSuccessfulFetchAtMillis()).thenReturn(NOW_MILLIS - TimeUnit.MINUTES.toMillis(5));
         when(repository.getExpiresAt()).thenReturn(expiresAtSeconds);
         GrowthBookClient client = initializedClient(createDefaultOptions());
 
@@ -224,8 +227,7 @@ class GrowthBookClientDiagnosticsTest {
 
         // Then
         assertTrue(diagnostics.getRefresh().isStale());
-        assertEquals(Long.valueOf(expiresAtSeconds * 1000L - diagnostics.getGeneratedAtMillis()),
-                diagnostics.getRefresh().getMillisUntilCacheExpiry());
+        assertEquals(Long.valueOf(-1000L), diagnostics.getRefresh().getMillisUntilCacheExpiry());
         assertEquals(DiagnosticsHealthState.DEGRADED, diagnostics.getHealth().getState());
         assertEquals(Collections.singletonList(DiagnosticsIssueCode.FEATURES_STALE), issueCodes(diagnostics));
     }
@@ -234,12 +236,11 @@ class GrowthBookClientDiagnosticsTest {
     @DisplayName("Reports degraded health when the features came from an old cache entry")
     void reportsDegradedHealthForOldCacheFallback() {
         // Given
-        long nowMillis = System.currentTimeMillis();
-        long cacheUpdatedMillis = nowMillis - TimeUnit.MINUTES.toMillis(5);
+        long cacheUpdatedMillis = NOW_MILLIS - TimeUnit.MINUTES.toMillis(5);
         when(repository.getLastSuccessfulFetchAtMillis()).thenReturn(0L);
         when(repository.getLastRefreshLoadedFromCache()).thenReturn(true);
         when(repository.getCacheLastUpdatedMillis()).thenReturn(cacheUpdatedMillis);
-        when(repository.getExpiresAt()).thenReturn(TimeUnit.MILLISECONDS.toSeconds(nowMillis + TimeUnit.MINUTES.toMillis(5)));
+        when(repository.getExpiresAt()).thenReturn(TimeUnit.MILLISECONDS.toSeconds(NOW_MILLIS + TimeUnit.MINUTES.toMillis(5)));
         GrowthBookClient client = initializedClient(createDefaultOptions());
 
         // When
@@ -248,7 +249,7 @@ class GrowthBookClientDiagnosticsTest {
         // Then
         long expectedExpiry = cacheUpdatedMillis + TimeUnit.SECONDS.toMillis(60);
         assertEquals(Long.valueOf(expectedExpiry), diagnostics.getRefresh().getNextCacheExpiresAtMillis());
-        assertEquals(Long.valueOf(expectedExpiry - diagnostics.getGeneratedAtMillis()), diagnostics.getRefresh().getMillisUntilCacheExpiry());
+        assertEquals(Long.valueOf(-240_000L), diagnostics.getRefresh().getMillisUntilCacheExpiry());
         assertTrue(diagnostics.getRefresh().isStale());
         assertEquals(DiagnosticsHealthState.DEGRADED, diagnostics.getHealth().getState());
         assertEquals(Collections.singletonList(DiagnosticsIssueCode.FEATURES_STALE), issueCodes(diagnostics));
@@ -258,9 +259,8 @@ class GrowthBookClientDiagnosticsTest {
     @DisplayName("Keeps a recovered refresh error for inspection without degrading health")
     void keepsRecoveredRefreshErrorWithoutDegradingHealth() {
         // Given
-        long nowMillis = System.currentTimeMillis();
-        when(repository.getLastSuccessfulFetchAtMillis()).thenReturn(nowMillis);
-        stubRefreshFailure(nowMillis - TimeUnit.SECONDS.toMillis(1), 0L);
+        when(repository.getLastSuccessfulFetchAtMillis()).thenReturn(NOW_MILLIS);
+        stubRefreshFailure(NOW_MILLIS - TimeUnit.SECONDS.toMillis(1), 0L);
         GrowthBookClient client = initializedClient(createDefaultOptions());
 
         // When
@@ -278,9 +278,8 @@ class GrowthBookClientDiagnosticsTest {
     @DisplayName("Reports degraded health for a refresh failure after an earlier success")
     void reportsDegradedHealthForUnresolvedRefreshFailure() {
         // Given
-        long nowMillis = System.currentTimeMillis();
-        when(repository.getLastSuccessfulFetchAtMillis()).thenReturn(nowMillis - TimeUnit.SECONDS.toMillis(2));
-        stubRefreshFailure(nowMillis - TimeUnit.SECONDS.toMillis(1), 1L);
+        when(repository.getLastSuccessfulFetchAtMillis()).thenReturn(NOW_MILLIS - TimeUnit.SECONDS.toMillis(2));
+        stubRefreshFailure(NOW_MILLIS - TimeUnit.SECONDS.toMillis(1), 1L);
         GrowthBookClient client = initializedClient(createDefaultOptions());
 
         // When
@@ -320,7 +319,7 @@ class GrowthBookClientDiagnosticsTest {
         doThrow(new FeatureFetchException(FeatureFetchException.FeatureFetchErrorCode.NO_RESPONSE_ERROR, unsafeErrorMessage))
                 .when(failingRepository).initialize(anyBoolean());
         when(repositoryBuilder.build()).thenReturn(failingRepository);
-        GrowthBookClient client = new GrowthBookClient(createDefaultOptions());
+        GrowthBookClient client = new GrowthBookClient(createDefaultOptions(), CLOCK);
         boolean initialized = client.initialize();
 
         // When
@@ -337,7 +336,7 @@ class GrowthBookClientDiagnosticsTest {
         String message = diagnostics.getRefresh().getLastError().getMessage();
         assertTrue(message.contains("network unavailable"));
         assertTrue(message.contains("cust..._key"));
-        assertTrue(diagnostics.getRefresh().getLastError().getTimestampMillis() > 0);
+        assertEquals(NOW_MILLIS, diagnostics.getRefresh().getLastError().getTimestampMillis());
         assertNoSecrets(message);
         assertNoSecrets(diagnostics.toJson());
     }
@@ -350,7 +349,7 @@ class GrowthBookClientDiagnosticsTest {
                 .apiHost("https://custom.growthbook.io")
                 .clientKey("abc")
                 .build();
-        GrowthBookClient client = new GrowthBookClient(options);
+        GrowthBookClient client = new GrowthBookClient(options, CLOCK);
 
         // When
         Diagnostics diagnostics = client.getDiagnostics();
@@ -371,7 +370,7 @@ class GrowthBookClientDiagnosticsTest {
                 .clientKey("custom_key")
                 .decryptionKey("super-secret")
                 .build();
-        GrowthBookClient client = new GrowthBookClient(options);
+        GrowthBookClient client = new GrowthBookClient(options, CLOCK);
 
         // When
         Diagnostics diagnostics = client.getDiagnostics();
@@ -391,7 +390,7 @@ class GrowthBookClientDiagnosticsTest {
     @DisplayName("Reading diagnostics before initialization does not create a repository")
     void readingDiagnosticsBeforeInitializationDoesNotCreateRepository() {
         // Given
-        GrowthBookClient client = new GrowthBookClient(createDefaultOptions());
+        GrowthBookClient client = new GrowthBookClient(createDefaultOptions(), CLOCK);
 
         // When
         client.getDiagnostics();
@@ -458,7 +457,7 @@ class GrowthBookClientDiagnosticsTest {
                 .remoteEval(true)
                 .remoteEvalCacheSize(42)
                 .build();
-        GrowthBookClient client = new GrowthBookClient(options);
+        GrowthBookClient client = new GrowthBookClient(options, CLOCK);
 
         // When
         Diagnostics diagnostics = client.getDiagnostics();
@@ -479,7 +478,7 @@ class GrowthBookClientDiagnosticsTest {
     }
 
     private GrowthBookClient initializedClient(Options options) {
-        GrowthBookClient client = new GrowthBookClient(options);
+        GrowthBookClient client = new GrowthBookClient(options, CLOCK);
         assertTrue(client.initialize());
         return client;
     }
