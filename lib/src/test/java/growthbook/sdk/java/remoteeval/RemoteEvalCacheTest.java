@@ -209,18 +209,26 @@ class RemoteEvalCacheTest {
                 loaderFailure.set(e);
             }
         }, "remote-eval-loader");
+        loader.setDaemon(true);
         loader.start();
-        service.awaitFetchStarted();
+        try {
+            service.awaitFetchStarted();
 
-        // When
-        cache.shutdown();
-        gate.countDown();
-        loader.join(TimeUnit.SECONDS.toMillis(AWAIT_SECONDS));
+            // When
+            cache.shutdown();
+            gate.countDown();
+            loader.join(TimeUnit.SECONDS.toMillis(AWAIT_SECONDS));
 
-        // Then
-        assertFalse(loader.isAlive());
-        assertThrows(FeatureFetchException.class, () -> cache.get(KEY, payload()));
-        assertEquals(1, service.callCount());
+            // Then
+            assertFalse(loader.isAlive());
+            assertThrows(FeatureFetchException.class, () -> cache.get(KEY, payload()));
+            assertEquals(1, service.callCount());
+        } finally {
+            gate.countDown();
+            cache.shutdown();
+            loader.interrupt();
+            loader.join(TimeUnit.SECONDS.toMillis(AWAIT_SECONDS));
+        }
     }
 
     private static RequestBodyForRemoteEval payload() {
