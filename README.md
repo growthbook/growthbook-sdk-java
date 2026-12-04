@@ -20,44 +20,29 @@
 
 ## Installation
 
+The SDK is published to [Maven Central](https://central.sonatype.com/namespace/io.growthbook.sdk) as `io.growthbook.sdk:growthbook-sdk-java`. Replace the version placeholder with the latest release.
+
 ### Gradle
 
-To install in a Gradle project, add Jitpack to your repositories, and then add the dependency with the latest version to your project's dependencies.
-
 ```groovy
-allprojects {
-    repositories {
-        maven { url 'https://jitpack.io' }
-    }
-}
-
 dependencies {
-    implementation 'com.github.growthbook:growthbook-sdk-java:0.5.0'
+    implementation 'io.growthbook.sdk:growthbook-sdk-java:<version>'
 }
 ```
 
 ### Maven
 
-To install in a Maven project, add Jitpack to your repositories:
-
-```java
-<repositories>
-    <repository>
-        <id>jitpack.io</id>
-        <url>https://jitpack.io</url>
-    </repository>
-</repositories>
-```
-
-Next, add the dependency with the latest version to your project's dependencies:
-
-```java
+```xml
 <dependency>
-    <groupId>com.github.growthbook</groupId>
+    <groupId>io.growthbook.sdk</groupId>
     <artifactId>growthbook-sdk-java</artifactId>
-    <version>0.5.0</version>
+    <version>VERSION</version>
 </dependency>
 ```
+
+### JitPack (0.13.0 and earlier)
+
+Releases up to 0.13.0 are only on [JitPack](https://jitpack.io/#growthbook/growthbook-sdk-java), as `com.github.growthbook:growthbook-sdk-java`. Add `https://jitpack.io` to your repositories to use them. Later releases are on JitPack too, but Maven Central is the supported source.
 
 > We are proposing two way of initializing SDK:
 
@@ -211,8 +196,8 @@ The optional `growthbook-cache-caffeine` module provides a Caffeine-backed `GbCa
 
 ```groovy
 dependencies {
-    implementation 'com.github.growthbook:growthbook-sdk-java:<version>'
-    implementation 'com.github.growthbook:growthbook-cache-caffeine:<version>'
+    implementation 'io.growthbook.sdk:growthbook-sdk-java:<version>'
+    implementation 'io.growthbook.sdk:growthbook-sdk-java-cache-caffeine:<version>'
 }
 ```
 
@@ -514,6 +499,8 @@ We use [Release-Please](https://github.com/googleapis/release-please) to automat
    - Create a GitHub Release with release notes
    - Upload build artifacts to the GitHub Release
 
-5. **Jitpack Integration**: Jitpack will automatically detect the new release tag and make it available for download.
+5. **Maven Central**: The same run signs every module and publishes it to Maven Central as `io.growthbook.sdk:*`. If that step fails, rerun the "Publish to Maven Central" workflow with the release tag.
+
+6. **Jitpack Integration**: Jitpack will automatically detect the new release tag and make it available for download.
 
 No manual version updates are required!
