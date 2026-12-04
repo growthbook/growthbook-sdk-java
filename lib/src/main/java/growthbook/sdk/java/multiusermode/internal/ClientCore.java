@@ -13,6 +13,7 @@ import growthbook.sdk.java.plugin.PluginRegistry;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -116,8 +117,21 @@ public final class ClientCore {
      * remaining steps still run.
      */
     public void close(Runnable... resources) {
+        close(Collections.<Runnable>emptyList(), resources);
+    }
+
+    /**
+     * Runs each of {@code beforePlugins} in order, then closes the plugins, then each of
+     * {@code afterPlugins} in order. Work still running on the instance's threads belongs in
+     * {@code beforePlugins}, so the events it reports reach the plugins before they flush. A step
+     * that throws is logged and the remaining steps still run.
+     */
+    public void close(List<Runnable> beforePlugins, Runnable... afterPlugins) {
+        for (Runnable step : beforePlugins) {
+            closeQuietly("resource", step);
+        }
         closeQuietly("plugins", plugins::closeAll);
-        for (Runnable resource : resources) {
+        for (Runnable resource : afterPlugins) {
             closeQuietly("resource", resource);
         }
     }
