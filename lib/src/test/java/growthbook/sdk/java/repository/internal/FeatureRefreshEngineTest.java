@@ -5,6 +5,7 @@ import growthbook.sdk.java.exception.FeatureFetchException;
 import growthbook.sdk.java.listener.FeatureRefreshListener;
 import growthbook.sdk.java.model.FeatureRefreshEvent;
 import growthbook.sdk.java.model.FeatureRefreshSource;
+import growthbook.sdk.java.repository.FeatureRefreshStrategy;
 import growthbook.sdk.java.repository.FeatureSnapshot;
 import growthbook.sdk.java.repository.RefreshMode;
 import growthbook.sdk.java.retry.FeatureFetchRetryPolicy;
@@ -498,6 +499,45 @@ class FeatureRefreshEngineTest {
     }
 
     @Test
+    @DisplayName("Fetches on server-sent events initialization and keeps streaming even when cached features are fresh")
+    void fetchesOnSseInitializationDespiteFreshCache() throws Exception {
+        // Given
+        FeatureRefreshEngine engine = wire(builder()
+                .strategy(FeatureRefreshStrategy.SERVER_SENT_EVENTS)
+                .backgroundFetchInterval(Duration.ofHours(1))
+                .build());
+        cacheManager.saveContent(ENDPOINTS.cacheKey(), BODY);
+        cacheManager.updatedAtMillis.put(ENDPOINTS.cacheKey(), clock.millis());
+        transport.respond(sseSupported(OTHER_BODY));
+
+        // When
+        engine.initialize(false);
+
+        // Then
+        assertEquals(1, transport.requestUrls.size());
+        assertTrue(engine.isSseAllowed());
+        assertEquals(FeatureRefreshStrategy.SERVER_SENT_EVENTS, engine.strategy());
+        assertEquals(OTHER_FEATURES_JSON, engine.snapshot().getFeaturesJson());
+        engine.shutdown();
+    }
+
+    @Test
+    @DisplayName("Falls back to stale-while-revalidate when the initialization response does not announce server-sent events")
+    void fallsBackToSwrWhenServerDoesNotAnnounceSse() throws Exception {
+        // Given
+        FeatureRefreshEngine engine = wire(builder().strategy(FeatureRefreshStrategy.SERVER_SENT_EVENTS).build());
+        transport.respond(ok(BODY, null));
+
+        // When
+        engine.initialize(false);
+
+        // Then
+        assertFalse(engine.isSseAllowed());
+        assertEquals(FeatureRefreshStrategy.STALE_WHILE_REVALIDATE, engine.strategy());
+        engine.shutdown();
+    }
+
+    @Test
     @DisplayName("Records the failure and notifies listeners even when a refresh fails without any features")
     void recordsFailureAndNotifiesListenersWhenRefreshThrows() {
         // Given
@@ -541,6 +581,10 @@ class FeatureRefreshEngineTest {
             headers.put("ETag", eTag);
         }
         return TransportResponse.of(200, "OK", body, headers);
+    }
+
+    private static TransportResponse sseSupported(String body) {
+        return TransportResponse.of(200, "OK", body, Collections.singletonMap("X-Sse-Support", "enabled"));
     }
 
     private static TransportResponse status(int code, String reason) {
@@ -592,6 +636,7 @@ class FeatureRefreshEngineTest {
 
     private static final class FakeCacheManager implements GbCacheManager {
         private final Map<String, String> store = new HashMap<>();
+        private final Map<String, Long> updatedAtMillis = new HashMap<>();
         private int saveCount;
 
         @Override
@@ -603,6 +648,11 @@ class FeatureRefreshEngineTest {
         @Override
         public String loadCache(String key) {
             return store.get(key);
+        }
+
+        @Override
+        public Long getLastUpdatedMillis(String key) {
+            return updatedAtMillis.get(key);
         }
 
         @Override
