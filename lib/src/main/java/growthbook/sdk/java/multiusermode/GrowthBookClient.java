@@ -48,6 +48,7 @@ import lombok.extern.slf4j.Slf4j;
 import javax.annotation.Nullable;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -934,17 +935,18 @@ public class GrowthBookClient {
     }
 
     /**
-     * Stops background work and releases resources: plugins are closed first, so they can flush
-     * buffered events, then sticky bucketing and the async executor, then every async operation still
-     * pending is resolved, then the remote-eval coordinator, the feature repository and the listener
-     * executor. A step that fails is logged and the others still run.
+     * Stops background work and releases resources: sticky bucket saves are drained and the async
+     * executor is given a grace period, so evaluations still running there deliver their exposures;
+     * then every async operation still pending is resolved; then plugins are closed, so they flush
+     * buffered events while the repository is still available; then the remote-eval coordinator,
+     * the feature repository and the listener executor. A step that fails is logged and the others
+     * still run.
      *
      * <p>Synchronized so concurrent shutdown calls cannot interleave the teardown.
      */
     public synchronized void shutdown() {
         this.clientShutdown.set(true);
-        core.close(this::closeStickyBucketing,
-                this::resolvePendingAsync,
+        core.close(Arrays.<Runnable>asList(this::closeStickyBucketing, this::resolvePendingAsync),
                 remoteEvalCoordinator::shutdown,
                 featureRepositoryProvider::shutdown,
                 listenerExecutor::shutdown);

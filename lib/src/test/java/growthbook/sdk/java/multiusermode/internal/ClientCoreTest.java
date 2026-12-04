@@ -94,6 +94,28 @@ class ClientCoreTest {
         assertEquals(Arrays.asList("close", "remote eval", "listener executor"), calls);
     }
 
+    @Test
+    @DisplayName("Runs the steps before the plugins, then closes the plugins, then the other resources")
+    void runsStepsBeforePluginsThenClosesPlugins() {
+        // Given
+        List<String> calls = new ArrayList<>();
+        ClientCore core = new ClientCore(Collections.<GrowthBookPlugin>singletonList(new RecordingPlugin(calls)));
+        core.startPlugins();
+        calls.clear();
+
+        // When
+        core.close(
+                Arrays.<Runnable>asList(
+                        () -> calls.add("async executor"),
+                        () -> {
+                            throw new IllegalStateException("drain failed");
+                        }),
+                () -> calls.add("repository"));
+
+        // Then
+        assertEquals(Arrays.asList("async executor", "close", "repository"), calls);
+    }
+
     private static EvaluationContext context() {
         return new EvaluationContext(
                 GlobalContext.builder().features(Collections.emptyMap()).build(),

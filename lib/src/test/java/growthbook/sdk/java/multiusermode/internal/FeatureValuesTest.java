@@ -122,6 +122,38 @@ class FeatureValuesTest {
         assertSame(defaultValue, fromOneItemArray);
     }
 
+    @Test
+    @DisplayName("Converts a whole JSON number into an Integer")
+    void convertsWholeNumberToInteger() {
+        // Given
+        Integer defaultValue = 7;
+
+        // When
+        Integer fromDouble = FeatureValues.convert(42.0, defaultValue, Integer.class);
+        Integer fromLong = FeatureValues.convert(42L, defaultValue, Integer.class);
+
+        // Then
+        assertEquals(Integer.valueOf(42), fromDouble);
+        assertEquals(Integer.valueOf(42), fromLong);
+    }
+
+    @Test
+    @DisplayName("Falls back to the default for a fractional or out-of-range number read as an Integer")
+    void fallsBackForFractionalOrOutOfRangeInteger() {
+        // Given
+        Integer defaultValue = 7;
+
+        // When
+        Integer fractional = FeatureValues.convert(2.75, defaultValue, Integer.class);
+        Integer aboveMax = FeatureValues.convert(2147483648L, defaultValue, Integer.class);
+        Integer belowMin = FeatureValues.convert(-2147483649L, defaultValue, Integer.class);
+
+        // Then
+        assertSame(defaultValue, fractional);
+        assertSame(defaultValue, aboveMax);
+        assertSame(defaultValue, belowMin);
+    }
+
     private static final class Banner {
         private String title;
     }

@@ -37,7 +37,11 @@ public final class FeatureValues {
     }
 
     /**
-     * @return the value converted to {@code type} through its JSON form, or the default when the
+     * The conversion goes through JSON text rather than a JSON tree: Gson's text reader rejects a
+     * fractional or out-of-range number for an integer type, where the tree reader would truncate
+     * or overflow it.
+     *
+     * @return the value converted to {@code type} through its JSON text, or the default when the
      * value is missing or doesn't deserialize into that type
      */
     public static <T> T convert(@Nullable Object value, T defaultValue, Class<T> type) {
@@ -46,7 +50,7 @@ public final class FeatureValues {
         }
         try {
             GrowthBookJsonUtils json = GrowthBookJsonUtils.getInstance();
-            T converted = json.gson.fromJson(json.gson.toJsonTree(value), type);
+            T converted = json.gson.fromJson(json.gson.toJson(value), type);
             return converted != null ? converted : defaultValue;
         } catch (RuntimeException e) {
             log.error("Feature value {} does not deserialize into {}: {}", value, type.getName(), e.getMessage());
