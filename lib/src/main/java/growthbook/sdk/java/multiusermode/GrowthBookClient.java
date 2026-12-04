@@ -46,6 +46,7 @@ import com.google.gson.JsonObject;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -79,6 +80,7 @@ import java.util.function.Supplier;
 public class GrowthBookClient {
 
     private final Options options;
+    private final Clock clock;
     private final ClientCore core;
     private final DiagnosticsProvider diagnosticsProvider;
     private final ManagedListenerExecutor listenerExecutor;
@@ -121,7 +123,16 @@ public class GrowthBookClient {
      * @param opts client options; null falls back to default options
      */
     public GrowthBookClient(Options opts) {
+        this(opts, Clock.systemUTC());
+    }
+
+    /**
+     * @param opts  client options; null falls back to default options
+     * @param clock time source for diagnostics and initialization-error timestamps
+     */
+    GrowthBookClient(Options opts, Clock clock) {
         this.options = opts == null ? Options.builder().build() : opts;
+        this.clock = clock;
 
         this.globalContextManager = new GlobalContextManager(this.options);
         this.listenerExecutor = ManagedListenerExecutor.resolve(this.options.getFeatureRefreshListenerExecutor());
@@ -132,7 +143,7 @@ public class GrowthBookClient {
                 this::registerRefreshHandlers,
                 this.globalContextManager::initialize
         );
-        this.diagnosticsProvider = new GrowthBookClientDiagnosticsProvider(this.options, clientStateView());
+        this.diagnosticsProvider = new GrowthBookClientDiagnosticsProvider(this.options, clientStateView(), clock);
 
         Executor configuredExecutor = this.options.getAsyncExecutor();
         if (configuredExecutor == null) {
@@ -355,7 +366,7 @@ public class GrowthBookClient {
 
     private void recordInitializationFailure(Throwable error) {
         this.lastInitializationError.set(error);
-        this.lastInitializationErrorAtMillis.set(System.currentTimeMillis());
+        this.lastInitializationErrorAtMillis.set(this.clock.millis());
     }
 
     /**
