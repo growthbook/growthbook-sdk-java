@@ -80,6 +80,62 @@ class SseSessionTest {
     }
 
     @Test
+    @Timeout(10)
+    @DisplayName("Stops reconnecting to a server that accepts the stream and closes it without events")
+    void stopsReconnectingWhenStreamsCloseWithoutEvents() throws InterruptedException {
+        // Given
+        int maxAttempts = 3;
+        FakeTransport transport = new FakeTransport();
+        transport.openThenCloseEveryConnection();
+        RecordingHandler handler = new RecordingHandler();
+        FeatureFetchRetryPolicy immediateRetries = new FeatureFetchRetryPolicy(maxAttempts, Duration.ZERO, Duration.ZERO);
+        SseSession session = new SseSession(transport, "http://localhost/sub/sdk-1", immediateRetries, handler);
+
+        // When
+        session.start(true);
+        assertTrue(transport.awaitOpens(maxAttempts));
+
+        // Then
+        assertEquals(maxAttempts, session.retryAttempts());
+        assertEquals(maxAttempts - 1, handler.reconnects.get());
+        session.close();
+    }
+
+    @Test
+    @DisplayName("Keeps the retry count when a stream opens without delivering an event")
+    void keepsRetryCountWhenStreamOpensWithoutEvents() {
+        // Given
+        FakeTransport transport = new FakeTransport();
+        SseSession session = new SseSession(transport, "http://localhost/sub/sdk-1", SLOW_RETRIES, new RecordingHandler());
+        session.start(true);
+        transport.lastListener().onFailure(null);
+
+        // When
+        transport.lastListener().onOpen();
+
+        // Then
+        assertEquals(1, session.retryAttempts());
+        session.close();
+    }
+
+    @Test
+    @DisplayName("Resets the retry count when a stream delivers a heartbeat")
+    void resetsRetryCountOnHeartbeat() {
+        // Given
+        FakeTransport transport = new FakeTransport();
+        SseSession session = new SseSession(transport, "http://localhost/sub/sdk-1", SLOW_RETRIES, new RecordingHandler());
+        session.start(true);
+        transport.lastListener().onFailure(null);
+
+        // When
+        transport.lastListener().onEvent("heartbeat", "");
+
+        // Then
+        assertEquals(0, session.retryAttempts());
+        session.close();
+    }
+
+    @Test
     @DisplayName("Hands a feature payload to the handler and resets the retry count")
     void handsPayloadToHandler() {
         // Given
@@ -141,10 +197,15 @@ class SseSessionTest {
         private final AtomicInteger opens = new AtomicInteger();
         private final List<CountDownLatch> openWaiters = new ArrayList<>();
         private volatile boolean failEveryConnection;
+        private volatile boolean openThenCloseEveryConnection;
         private volatile boolean eventsClosed;
 
         void failEveryConnection() {
             failEveryConnection = true;
+        }
+
+        void openThenCloseEveryConnection() {
+            openThenCloseEveryConnection = true;
         }
 
         SseListener lastListener() {
@@ -179,6 +240,9 @@ class SseSessionTest {
             listeners.add(listener);
             if (failEveryConnection) {
                 listener.onFailure(new IllegalStateException("refused"));
+            } else if (openThenCloseEveryConnection) {
+                listener.onOpen();
+                listener.onClosed();
             }
             synchronized (openWaiters) {
                 opens.incrementAndGet();
