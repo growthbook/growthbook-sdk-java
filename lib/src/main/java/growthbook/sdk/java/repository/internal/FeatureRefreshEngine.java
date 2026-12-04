@@ -148,6 +148,9 @@ public final class FeatureRefreshEngine {
      * Loads the first features and starts the strategy's refreshing. Idempotent; on failure the
      * engine stays uninitialized so a later call can retry.
      *
+     * <p>With server-sent events the first fetch ignores the background fetch interval, even when
+     * cached features are fresh: only the features response says whether the server streams.
+     *
      * @param retryOnFailure whether a server-sent events connection reconnects when it ends
      * @throws FeatureFetchException when there are no features from the network or the cache
      */
@@ -167,7 +170,7 @@ public final class FeatureRefreshEngine {
                     }
                     break;
                 case SERVER_SENT_EVENTS:
-                    refresh(RefreshMode.DEFAULT, FeatureRefreshSource.INITIALIZATION);
+                    fetch(RefreshMode.DEFAULT, FeatureRefreshSource.INITIALIZATION);
                     startSse(retryOnFailure);
                     break;
                 case REMOTE_EVAL_STRATEGY:
@@ -189,6 +192,10 @@ public final class FeatureRefreshEngine {
             log.debug("Skipping feature refresh because cached features are newer than the background fetch interval.");
             return;
         }
+        fetch(mode, source);
+    }
+
+    private void fetch(RefreshMode mode, FeatureRefreshSource source) throws FeatureFetchException {
         long startedAtNanos = System.nanoTime();
         Optional<FeatureFetchException> failure = retryExecutor.execute(() -> fetchOnce(mode, source, startedAtNanos));
         if (failure.isPresent()) {
