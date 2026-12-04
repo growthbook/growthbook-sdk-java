@@ -8,3 +8,45 @@ tasks.register('installGitHooks', Exec) {
     group = 'git hooks'
     commandLine 'git', 'config', 'core.hooksPath', '.githooks'
 }
+
+// Maven Central publishing, opt-in via -PmavenCentral and shared by every module that applies
+// maven-publish. Central only accepts verified namespaces and com.github.* cannot be verified,
+// so the Central coordinates differ from the JitPack ones. Without the flag none of this applies:
+// JitPack (which runs `-Pgroup=com.github.growthbook publishToMavenLocal`) and GitHub Packages
+// keep the coordinates they have always had.
+if (hasProperty('mavenCentral')) {
+    def mavenCentralArtifactIds = [
+            'lib'                      : 'growthbook-sdk-java',
+            'growthbook-cache-caffeine': 'growthbook-sdk-java-cache-caffeine',
+            'growthbook-cache-jcache'  : 'growthbook-sdk-java-cache-jcache',
+            'growthbook-cache-redis'   : 'growthbook-sdk-java-cache-redis',
+    ]
+
+    // `sub.` is explicit throughout: a bare `apply` in here resolves to this root script.
+    subprojects { sub ->
+        sub.plugins.withId('maven-publish') {
+            sub.pluginManager.apply('signing')
+
+            sub.signing {
+                useInMemoryPgpKeys(System.getenv('GPG_PRIVATE_KEY'), System.getenv('GPG_PRIVATE_PASSWORD'))
+                sign sub.publishing.publications
+            }
+
+            sub.publishing {
+                publications.withType(MavenPublication).configureEach {
+                    groupId = 'io.growthbook.sdk'
+                    artifactId = mavenCentralArtifactIds[sub.name]
+                }
+
+                repositories {
+                    maven {
+                        // A local directory in Maven repository layout. publish-maven-central.yml zips
+                        // it and uploads it to Sonatype's Central Portal as one deployment.
+                        name = 'MavenCentralBundle'
+                        url = rootProject.layout.buildDirectory.dir('maven-central-bundle')
+                    }
+                }
+            }
+        }
+    }
+}
