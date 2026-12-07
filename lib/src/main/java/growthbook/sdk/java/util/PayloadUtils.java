@@ -228,6 +228,10 @@ public final class PayloadUtils {
     /**
      * Extracts the auto-experiment definitions from a (decrypted) payload.
      *
+     * <p>The endpoint's {@code condition} field is read into {@link Experiment#getConditionJson()},
+     * so a returned experiment keeps its targeting and {@code run(...)} still checks it. The payload
+     * itself is not modified.
+     *
      * @param payload a decrypted payload; may be {@code null}
      * @return an unmodifiable list of parsed experiments, empty when the payload carries none
      */
@@ -244,7 +248,7 @@ public final class PayloadUtils {
         List<Experiment<?>> experiments = new ArrayList<>();
         for (JsonElement element : experimentsElement.getAsJsonArray()) {
             try {
-                Experiment<?> experiment = gson.fromJson(element, Experiment.class);
+                Experiment<?> experiment = gson.fromJson(withConditionJson(element), Experiment.class);
                 if (experiment != null) {
                     experiments.add(experiment);
                 }
@@ -253,5 +257,23 @@ public final class PayloadUtils {
             }
         }
         return Collections.unmodifiableList(experiments);
+    }
+
+    /**
+     * {@link Experiment} names its targeting field {@code conditionJson}, while the endpoint sends
+     * {@code condition}; returns a copy of the element with the endpoint field renamed, or the
+     * element itself when there is nothing to rename.
+     */
+    private static JsonElement withConditionJson(JsonElement element) {
+        if (!element.isJsonObject()) {
+            return element;
+        }
+        JsonObject source = element.getAsJsonObject();
+        if (!source.has("condition") || source.has("conditionJson")) {
+            return element;
+        }
+        JsonObject mapped = source.deepCopy();
+        mapped.add("conditionJson", mapped.remove("condition"));
+        return mapped;
     }
 }

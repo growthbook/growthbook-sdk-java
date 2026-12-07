@@ -116,6 +116,35 @@ class GrowthBookClientPayloadAccessorsTest {
     }
 
     @Test
+    @DisplayName("Verify: an experiment from getExperiments keeps its condition, so run skips a non-matching user")
+    void getExperimentsKeepsConditionForRun() {
+        // Given
+        JsonObject decrypted = PayloadUtils.parsePayload("{\"features\":{},\"experiments\":[{\"key\":\"auto-1\","
+                + "\"variations\":[0,1],\"condition\":{\"country\":\"US\"}}]}");
+        GBFeaturesRepository repository = createMockRepository();
+        when(repository.getDecryptedPayloadObject()).thenReturn(decrypted);
+        GBFeaturesRepository.GBFeaturesRepositoryBuilder builder = createMockBuilder(repository);
+
+        try (MockedStatic<GBFeaturesRepository> mocked = mockStatic(GBFeaturesRepository.class)) {
+            mocked.when(GBFeaturesRepository::builder).thenReturn(builder);
+            GrowthBookClient client = new GrowthBookClient(createDefaultOptions(null));
+            client.initialize();
+            Experiment<?> experiment = client.getExperiments().get(0);
+
+            // When
+            ExperimentResult<?> nonMatching = client.run(experiment,
+                    UserContext.builder().attributesJson("{\"id\": \"user-1\", \"country\": \"CA\"}").build());
+            ExperimentResult<?> matching = client.run(experiment,
+                    UserContext.builder().attributesJson("{\"id\": \"user-1\", \"country\": \"US\"}").build());
+
+            // Then
+            assertEquals(PayloadUtils.parsePayload("{\"country\":\"US\"}"), experiment.getConditionJson());
+            assertFalse(nonMatching.getInExperiment());
+            assertTrue(matching.getInExperiment());
+        }
+    }
+
+    @Test
     @DisplayName("Verify: getAllResults records the last result of every experiment run")
     void getAllResultsReflectsRuns() {
         // Given

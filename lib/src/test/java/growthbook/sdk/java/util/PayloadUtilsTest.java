@@ -194,6 +194,24 @@ class PayloadUtilsTest {
     }
 
     @Test
+    @DisplayName("Verify: extractExperiments keeps the endpoint condition as the experiment's conditionJson")
+    void extractExperimentsKeepsCondition() {
+        // Given
+        JsonObject payload = PayloadUtils.parsePayload(
+                "{\"experiments\":[{\"key\":\"exp1\",\"variations\":[0,1],\"condition\":{\"country\":\"US\"}},"
+                        + "{\"key\":\"exp2\",\"variations\":[0,1]}]}");
+        JsonObject payloadBefore = payload.deepCopy();
+
+        // When
+        List<Experiment<?>> experiments = PayloadUtils.extractExperiments(payload);
+
+        // Then
+        assertEquals(PayloadUtils.parsePayload("{\"country\":\"US\"}"), experiments.get(0).getConditionJson());
+        assertNull(experiments.get(1).getConditionJson());
+        assertEquals(payloadBefore, payload);
+    }
+
+    @Test
     @DisplayName("Verify: the list returned by extractExperiments is unmodifiable")
     void extractExperimentsReturnsUnmodifiableList() {
         // Given
