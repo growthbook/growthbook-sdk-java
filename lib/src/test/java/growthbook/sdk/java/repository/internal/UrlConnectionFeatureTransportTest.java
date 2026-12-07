@@ -273,9 +273,83 @@ class UrlConnectionFeatureTransportTest {
 
         // Then
         assertTrue(listener.failed.await(5, TimeUnit.SECONDS));
-        assertInstanceOf(IOException.class, listener.failure.get());
+        assertNull(listener.failure.get());
+        assertEquals(Integer.valueOf(503), listener.failureStatus.get());
         assertEquals(0, listener.openCount.get());
         assertEquals(0, listener.closedCount.get());
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("Reports a failure and does not open on a 204 status")
+    void reportsFailureOnNoContentStatus() throws Exception {
+        // Given
+        RecordingListener listener = new RecordingListener(1);
+        stubEvents(204, "");
+
+        // When
+        transport.openEvents(url(EVENTS_PATH), listener);
+
+        // Then
+        assertTrue(listener.failed.await(5, TimeUnit.SECONDS));
+        assertEquals(Integer.valueOf(204), listener.failureStatus.get());
+        assertEquals(0, listener.openCount.get());
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("Reports a failure and does not open on a 200 response that is not an event stream")
+    void reportsFailureOnOtherContentType() throws Exception {
+        // Given
+        RecordingListener listener = new RecordingListener(1);
+        wireMock.stubFor(get(urlEqualTo(EVENTS_PATH)).willReturn(aResponse()
+                .withStatus(200)
+                .withHeader("Content-Type", "text/html")
+                .withBody("<html></html>")));
+
+        // When
+        transport.openEvents(url(EVENTS_PATH), listener);
+
+        // Then
+        assertTrue(listener.failed.await(5, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, listener.failure.get());
+        assertEquals("Invalid content-type: text/html", listener.failure.get().getMessage());
+        assertEquals(Integer.valueOf(200), listener.failureStatus.get());
+        assertEquals(0, listener.openCount.get());
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("Reports the end of a stream that delivered no line without opening it")
+    void doesNotOpenStreamThatEndsBeforeItsFirstLine() throws Exception {
+        // Given
+        RecordingListener listener = new RecordingListener(1);
+        stubEvents(200, "");
+
+        // When
+        transport.openEvents(url(EVENTS_PATH), listener);
+
+        // Then
+        assertTrue(listener.closed.await(5, TimeUnit.SECONDS));
+        assertEquals(0, listener.openCount.get());
+        assertEquals(0, listener.failureCount.get());
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("Opens a stream whose only line is a comment")
+    void opensStreamOnCommentLine() throws Exception {
+        // Given
+        RecordingListener listener = new RecordingListener(1);
+        stubEvents(200, ": heartbeat\n\n");
+
+        // When
+        transport.openEvents(url(EVENTS_PATH), listener);
+
+        // Then
+        assertTrue(listener.closed.await(5, TimeUnit.SECONDS));
+        assertEquals(1, listener.openCount.get());
+        assertTrue(listener.events.isEmpty());
     }
 
     @Test
@@ -379,6 +453,7 @@ class UrlConnectionFeatureTransportTest {
         private final AtomicInteger closedCount = new AtomicInteger();
         private final AtomicInteger failureCount = new AtomicInteger();
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final AtomicReference<Integer> failureStatus = new AtomicReference<>();
         private final AtomicReference<Thread> readerThread = new AtomicReference<>();
         private final CountDownLatch received;
         private final CountDownLatch closed = new CountDownLatch(1);
@@ -407,8 +482,9 @@ class UrlConnectionFeatureTransportTest {
         }
 
         @Override
-        public void onFailure(@Nullable Throwable error) {
+        public void onFailure(@Nullable Throwable error, @Nullable Integer httpStatus) {
             failure.set(error);
+            failureStatus.set(httpStatus);
             failureCount.incrementAndGet();
             failed.countDown();
         }
