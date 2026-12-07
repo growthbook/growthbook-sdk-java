@@ -50,6 +50,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -72,6 +73,8 @@ import java.util.concurrent.locks.ReentrantLock;
 public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
     private static final String ENABLED = "enabled";
     private static final int QUANTITY_TO_CUT_SSE = 5;
+    /** Attempt number whose delay applies when reconnecting after an opened stream ends. */
+    private static final int FIRST_RETRY_ATTEMPT = 2;
     private static final String FILE_NAME_FOR_CACHE = "FEATURE_CACHE.json";
     private static final String CACHE_KEY_PREFIX = "FEATURE_CACHE_";
     public static final String FILE_PATH_FOR_CACHE = "src/main/resources";
@@ -123,6 +126,8 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
      * Flag to know whether sse connection is allowed
      */
     private final AtomicBoolean sseAllowed = new AtomicBoolean(false);
+    private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
+    private final AtomicInteger sseFailedAttempts = new AtomicInteger(0);
 
     /**
      * The standard cache TTL to use (60 seconds)
@@ -844,75 +849,195 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
             this.refreshStrategy = FeatureRefreshStrategy.STALE_WHILE_REVALIDATE;
         }
 
-        Runnable sseTask = () -> {
-            int attempt = 1;
-            int maxAttempts = retryPolicy.getMaxAttempts();
-
-            while (attempt <= maxAttempts) {
-                BufferedReader reader = null;
-                HttpURLConnection connection = null;
-                try {
-                    connection = establishSseConnection(eventsEndpoint);
-
-                    reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
-                    String line;
-                    StringBuilder dataBuffer = new StringBuilder();
-                    String eventType = null;
-
-                    while ((line = reader.readLine()) != null) {
-                        if (line.startsWith(SseKey.DATA.getKey())) {
-                            dataBuffer.append(line.substring(QUANTITY_TO_CUT_SSE).trim()).append("\n");
-                        } else if (line.startsWith(SseKey.EVENT.getKey())) {
-                            eventType = line.substring(SseKey.EVENT.getKey().length()).trim();
-                        } else if (line.isEmpty()) {
-                            String data = dataBuffer.toString();
-                            if (SseEventPayloadValidator.isValidFeaturePayload(eventType, data)) {
-                                refreshFromJson(data, FeatureRefreshSource.SSE);
-                            }
-                            dataBuffer.setLength(0);
-                            eventType = null;
-                        }
-                    }
-                } catch (Exception e) {
-                    log.error("SSE connection failed: {}", e.getMessage(), e);
-                } finally {
-                    try {
-                        if (reader != null) reader.close();
-                        if (connection != null) connection.disconnect();
-                    } catch (IOException e) {
-                        log.error("BufferedReader unsuccessfully closed: {}", e.getMessage(), e);
-                    }
-                }
-
-                if (!Boolean.TRUE.equals(retryOnFailure)) {
-                    return;
-                }
-
-                if (attempt == maxAttempts) {
-                    log.error("SSE connection retries exhausted after {} attempts.", maxAttempts);
-                    return;
-                }
-
-                int nextAttempt = attempt + 1;
-                long delayMillis = retryPolicy.getDelayMillisBeforeAttempt(nextAttempt);
-                log.warn(
-                        "SSE connection failed. Retry attempt {}/{} in {}ms.",
-                        nextAttempt,
-                        maxAttempts,
-                        delayMillis
-                );
-                try {
-                    Thread.sleep(delayMillis);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-                attempt = nextAttempt;
-            }
-        };
+        Runnable sseTask = () -> runSseLoop(retryOnFailure);
         Thread sseThread = new Thread(sseTask, "growthbook-sse");
         sseThread.setDaemon(true);
         sseThread.start();
+    }
+
+    /**
+     * Keeps an SSE stream open until shutdown, retries are exhausted, or (with
+     * {@code retryOnFailure} off) the first stream ends. Runs on the dedicated SSE thread.
+     */
+    private void runSseLoop(Boolean retryOnFailure) {
+        while (!shuttingDown.get()) {
+            SseStreamResult result = consumeSseStream();
+            if (shuttingDown.get()) {
+                return;
+            }
+            if (!Boolean.TRUE.equals(retryOnFailure)) {
+                log.warn("SSE {}. Reconnect on failure is disabled, so SSE updates have stopped.", describeStreamEnd(result));
+                return;
+            }
+
+            long delayMillis = nextSseReconnectDelayMillis(result);
+            if (delayMillis < 0 || !sleepBeforeSseReconnect(delayMillis)) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Opens one SSE connection and reads it until it ends.
+     *
+     * <p>A stream counts as opened only once a {@code 200 text/event-stream} response has delivered
+     * at least one line; anything else (error status, wrong content type, empty body, connect
+     * failure) is a failed attempt.
+     */
+    private SseStreamResult consumeSseStream() {
+        HttpURLConnection connection = null;
+        boolean receivedData = false;
+        try {
+            connection = establishSseConnection(eventsEndpoint);
+            int status = connection.getResponseCode();
+            String contentType = connection.getContentType();
+            if (status != HttpURLConnection.HTTP_OK || !isEventStream(contentType)) {
+                return SseStreamResult.failed("HTTP " + status + ", Content-Type " + contentType);
+            }
+
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
+                String line;
+                StringBuilder dataBuffer = new StringBuilder();
+                String eventType = null;
+
+                while ((line = reader.readLine()) != null) {
+                    receivedData = true;
+                    if (line.startsWith(SseKey.DATA.getKey())) {
+                        dataBuffer.append(line.substring(QUANTITY_TO_CUT_SSE).trim()).append("\n");
+                    } else if (line.startsWith(SseKey.EVENT.getKey())) {
+                        eventType = line.substring(SseKey.EVENT.getKey().length()).trim();
+                    } else if (line.isEmpty()) {
+                        processSseEvent(eventType, dataBuffer.toString());
+                        dataBuffer.setLength(0);
+                        eventType = null;
+                    }
+                }
+            }
+            return receivedData
+                    ? SseStreamResult.closedNormally()
+                    : SseStreamResult.failed("stream closed before any data was received");
+        } catch (Exception e) {
+            log.debug("SSE connection error details", e);
+            String cause = describeSseFailure(e);
+            return receivedData ? SseStreamResult.interrupted(cause) : SseStreamResult.failed(cause);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private void processSseEvent(@Nullable String eventType, String data) {
+        if (!SseEventPayloadValidator.isValidFeaturePayload(eventType, data)) {
+            return;
+        }
+        try {
+            refreshFromJson(data, FeatureRefreshSource.SSE);
+        } catch (FeatureFetchException | RuntimeException e) {
+            log.error("Failed to process SSE feature payload: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Decides how long to wait before the next connection and logs why.
+     *
+     * <p>A stream that opened and then ended, cleanly or not, is routine (e.g. a proxy's maximum
+     * stream duration or a load balancer's idle timeout): it resets the failure count and waits the
+     * policy's first retry delay (initial delay capped by max delay), which also prevents a tight
+     * loop. Only failed attempts count against the retry policy.
+     *
+     * @return delay in milliseconds, or {@code -1} when retries are exhausted
+     */
+    private long nextSseReconnectDelayMillis(SseStreamResult result) {
+        if (result.getOutcome() != SseStreamOutcome.FAILED) {
+            sseFailedAttempts.set(0);
+            long delayMillis = retryPolicy.getDelayMillisBeforeAttempt(FIRST_RETRY_ATTEMPT);
+            if (result.getOutcome() == SseStreamOutcome.CLOSED_NORMALLY) {
+                log.debug("SSE stream closed by the server. Reconnecting in {}ms.", delayMillis);
+            } else {
+                log.info("SSE stream interrupted ({}). Reconnecting in {}ms.", result.getCause(), delayMillis);
+            }
+            return delayMillis;
+        }
+
+        int maxAttempts = retryPolicy.getMaxAttempts();
+        int nextAttempt = sseFailedAttempts.incrementAndGet() + 1;
+        if (nextAttempt > maxAttempts) {
+            sseFailedAttempts.set(maxAttempts);
+            log.error("SSE connection failed ({}). Retries exhausted after {} attempts.", result.getCause(), maxAttempts);
+            return -1;
+        }
+
+        long delayMillis = retryPolicy.getDelayMillisBeforeAttempt(nextAttempt);
+        log.warn(
+                "SSE connection failed ({}). Retry attempt {}/{} in {}ms.",
+                result.getCause(),
+                nextAttempt,
+                maxAttempts,
+                delayMillis
+        );
+        return delayMillis;
+    }
+
+    private static String describeStreamEnd(SseStreamResult result) {
+        switch (result.getOutcome()) {
+            case CLOSED_NORMALLY:
+                return "stream closed by the server";
+            case INTERRUPTED:
+                return "stream interrupted (" + result.getCause() + ")";
+            default:
+                return "connection failed (" + result.getCause() + ")";
+        }
+    }
+
+    private static boolean isEventStream(@Nullable String contentType) {
+        return contentType != null
+                && contentType.trim().toLowerCase(Locale.ROOT).startsWith(HttpHeaders.SSE_HEADER.getHeader());
+    }
+
+    private static String describeSseFailure(Exception e) {
+        Throwable cause = e instanceof FeatureFetchException && e.getCause() != null ? e.getCause() : e;
+        return cause.getMessage() == null
+                ? cause.getClass().getSimpleName()
+                : cause.getClass().getSimpleName() + ": " + cause.getMessage();
+    }
+
+    private enum SseStreamOutcome {
+        CLOSED_NORMALLY,
+        INTERRUPTED,
+        FAILED
+    }
+
+    private static final class SseStreamResult {
+        private final SseStreamOutcome outcome;
+        @Nullable
+        private final String cause;
+
+        private SseStreamResult(SseStreamOutcome outcome, @Nullable String cause) {
+            this.outcome = outcome;
+            this.cause = cause;
+        }
+
+        static SseStreamResult closedNormally() {
+            return new SseStreamResult(SseStreamOutcome.CLOSED_NORMALLY, null);
+        }
+
+        static SseStreamResult interrupted(String cause) {
+            return new SseStreamResult(SseStreamOutcome.INTERRUPTED, cause);
+        }
+
+        static SseStreamResult failed(String cause) {
+            return new SseStreamResult(SseStreamOutcome.FAILED, cause);
+        }
+
+        SseStreamOutcome getOutcome() {
+            return outcome;
+        }
+
+        @Nullable
+        String getCause() {
+            return cause;
+        }
     }
 
     public void fetchForRemoteEval(RequestBodyForRemoteEval requestBodyForRemoteEval) throws FeatureFetchException {
@@ -988,7 +1113,6 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
             connection.connect();
 
         } catch (IOException e) {
-            log.error("Exception occur while establishing SSE connection: {}", e.getMessage(), e);
             throw new FeatureFetchException(
                     FeatureFetchException.FeatureFetchErrorCode.SSE_CONNECTION_ERROR,
                     e.getMessage());
@@ -996,7 +1120,22 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
         return connection;
     }
 
+    private static boolean sleepBeforeSseReconnect(long delayMillis) {
+        try {
+            Thread.sleep(delayMillis);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * Stops background refresh scheduling and listener notification. An SSE stream that is
+     * currently open is not interrupted, but the SSE thread will not reconnect once it ends.
+     */
     public void shutdown() {
+        this.shuttingDown.set(true);
         this.refreshCallbacks.clear();
         this.featureRefreshNotifier.clear();
         this.featureRefreshScheduler.shutdown();

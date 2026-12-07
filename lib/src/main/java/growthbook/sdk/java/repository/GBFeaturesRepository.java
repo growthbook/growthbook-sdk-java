@@ -688,6 +688,8 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     private final AtomicBoolean sseReconnectScheduled = new AtomicBoolean(false);
     private final AtomicBoolean sseConnected = new AtomicBoolean(false);
     private final AtomicInteger sseRetryAttempts = new AtomicInteger(0);
+    /** Attempt number whose delay applies when reconnecting after an opened stream ends. */
+    private static final int FIRST_RETRY_ATTEMPT = 2;
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
     private final Object initLock = new Object();
 
@@ -812,6 +814,7 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                 .addHeader(HttpHeaders.ACCEPT.getHeader(), HttpHeaders.SSE_HEADER.getHeader())
                 .build();
 
+        AtomicBoolean streamOpened = new AtomicBoolean(false);
         GBEventSourceListener gbEventSourceListener =
                 new GBEventSourceListener(
                         new GBEventSourceHandler() {
@@ -819,7 +822,7 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                             public void onClose(EventSource eventSource) {
                                 sseConnected.set(false);
                                 eventSource.cancel();
-                                scheduleSseReconnect(retryOnFailure);
+                                onSseStreamClosed(retryOnFailure, streamOpened.get());
                             }
 
                             @Override
@@ -840,12 +843,13 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                         super.onFailure(eventSource, t, response);
                         sseConnected.set(false);
                         eventSource.cancel();
-                        scheduleSseReconnect(retryOnFailure);
+                        onSseStreamFailed(retryOnFailure, streamOpened.get(), t, response);
                     }
 
                     @Override
                     public void onOpen(@NotNull EventSource eventSource, @NotNull Response response) {
                         super.onOpen(eventSource, response);
+                        streamOpened.set(true);
                         sseConnected.set(true);
                         sseRetryAttempts.set(0);
                         sseReconnectScheduled.set(false);
@@ -857,10 +861,71 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                 .newEventSource(sseRequest, gbEventSourceListener));
     }
 
-    private synchronized void scheduleSseReconnect(Boolean retryOnFailure) {
-        if (!Boolean.TRUE.equals(retryOnFailure)
-                || this.shuttingDown.get()
-                || !this.sseReconnectScheduled.compareAndSet(false, true)) {
+    private void onSseStreamClosed(Boolean retryOnFailure, boolean streamOpened) {
+        if (streamOpened) {
+            scheduleSseReconnectAfterClose(retryOnFailure, null);
+        } else {
+            scheduleSseReconnectAfterFailure(retryOnFailure, "stream closed before it was opened");
+        }
+    }
+
+    /**
+     * An I/O error on a stream that had opened is how load balancers and proxies usually end long
+     * streams (idle timeout, connection reset), so it is handled like a close. Errors before the
+     * stream opened, and non-I/O errors, are failed attempts.
+     */
+    private void onSseStreamFailed(
+            Boolean retryOnFailure,
+            boolean streamOpened,
+            @Nullable Throwable throwable,
+            @Nullable Response response
+    ) {
+        String cause = describeSseFailure(throwable, response);
+        if (streamOpened && throwable instanceof IOException) {
+            scheduleSseReconnectAfterClose(retryOnFailure, cause);
+        } else {
+            scheduleSseReconnectAfterFailure(retryOnFailure, cause);
+        }
+    }
+
+    /**
+     * Reconnects after an opened stream ended, e.g. a proxy enforcing a maximum stream duration.
+     * This is routine, so it is not counted as a failed attempt: a clean close is logged at DEBUG,
+     * an interruption at INFO with its cause. The reconnect still waits the policy's first retry
+     * delay (initial delay capped by max delay) so a server that ends every stream immediately
+     * cannot drive a tight reconnect loop.
+     *
+     * @param interruptionCause cause when the stream was cut by an I/O error, {@code null} for a clean close
+     */
+    private synchronized void scheduleSseReconnectAfterClose(Boolean retryOnFailure, @Nullable String interruptionCause) {
+        String endReason = interruptionCause == null
+                ? "stream closed by the server"
+                : "stream interrupted (" + interruptionCause + ")";
+        if (!tryReserveSseReconnect(retryOnFailure, endReason)) {
+            return;
+        }
+
+        this.sseRetryAttempts.set(0);
+        long delayMillis = reconnectDelayAfterOpenedStreamMillis();
+        if (interruptionCause == null) {
+            log.debug("SSE stream closed by the server. Reconnecting in {}ms.", delayMillis);
+        } else {
+            log.info("SSE stream interrupted ({}). Reconnecting in {}ms.", interruptionCause, delayMillis);
+        }
+        submitSseReconnect(retryOnFailure, delayMillis);
+    }
+
+    private long reconnectDelayAfterOpenedStreamMillis() {
+        return this.retryPolicy.getDelayMillisBeforeAttempt(FIRST_RETRY_ATTEMPT);
+    }
+
+    /**
+     * Reconnects after a failed connection attempt, counting it against the retry policy.
+     *
+     * @param failureCause human-readable cause (HTTP status and/or exception) included in the log
+     */
+    private synchronized void scheduleSseReconnectAfterFailure(Boolean retryOnFailure, String failureCause) {
+        if (!tryReserveSseReconnect(retryOnFailure, "connection failed (" + failureCause + ")")) {
             return;
         }
 
@@ -870,18 +935,58 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         if (nextConnectionAttempt > maxAttempts) {
             this.sseRetryAttempts.set(maxAttempts);
             this.sseReconnectScheduled.set(false);
-            log.error("SSE connection retries exhausted after {} attempts.", maxAttempts);
+            log.error("SSE connection failed ({}). Retries exhausted after {} attempts.", failureCause, maxAttempts);
             return;
         }
 
         long delayMillis = this.retryPolicy.getDelayMillisBeforeAttempt(nextConnectionAttempt);
         log.warn(
-                "SSE connection failed. Retry attempt {}/{} in {}ms.",
+                "SSE connection failed ({}). Retry attempt {}/{} in {}ms.",
+                failureCause,
                 nextConnectionAttempt,
                 maxAttempts,
                 delayMillis
         );
+        submitSseReconnect(retryOnFailure, delayMillis);
+    }
 
+    /**
+     * @param endReason how the stream ended, logged when SSE stops because reconnects are disabled
+     * @return whether the caller now owns the single pending reconnect
+     */
+    private boolean tryReserveSseReconnect(Boolean retryOnFailure, String endReason) {
+        if (this.shuttingDown.get()) {
+            return false;
+        }
+        if (!Boolean.TRUE.equals(retryOnFailure)) {
+            log.warn("SSE {}. Reconnect on failure is disabled, so SSE updates have stopped.", endReason);
+            return false;
+        }
+        return this.sseReconnectScheduled.compareAndSet(false, true);
+    }
+
+    private static String describeSseFailure(@Nullable Throwable throwable, @Nullable Response response) {
+        StringBuilder cause = new StringBuilder();
+        if (response != null) {
+            cause.append("HTTP ").append(response.code());
+        }
+        if (throwable != null) {
+            if (cause.length() > 0) {
+                cause.append(", ");
+            }
+            cause.append(throwable.getClass().getSimpleName());
+            if (throwable.getMessage() != null) {
+                cause.append(": ").append(throwable.getMessage());
+            }
+        }
+        return cause.length() == 0 ? "unknown cause" : cause.toString();
+    }
+
+    /**
+     * Caller must hold this instance's monitor, which {@link #shutdown()} also takes before tearing
+     * down {@code sseRetryScheduler}.
+     */
+    private void submitSseReconnect(Boolean retryOnFailure, long delayMillis) {
         if (this.sseRetryScheduler == null || this.sseRetryScheduler.isShutdown()) {
             this.sseRetryScheduler = Executors.newSingleThreadScheduledExecutor(SSE_RETRY_THREAD_FACTORY);
         }
@@ -1548,7 +1653,7 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
             executorService.shutdown();
             log.info("Polling scheduler shut down");
         }
-        // Synchronize on the same monitor as scheduleSseReconnect() so a reconnect that passed the
+        // Synchronize on the same monitor as the scheduleSseReconnect* methods so a reconnect that passed the
         // shuttingDown check cannot create a new scheduler after we have torn it down (which would
         // leak an executor). shuttingDown is set above, so once we hold the lock no new scheduler
         // will be created.
