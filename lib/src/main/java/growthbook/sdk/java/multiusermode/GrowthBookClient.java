@@ -959,14 +959,17 @@ public class GrowthBookClient {
      * server-side rendering. The result evaluates the same as the full payload for anyone who
      * agrees with the known attributes: this client's global attributes overlaid by the user's.
      *
-     * <p>The payload is the one held by this client's feature repository: its features and saved
-     * groups. The repository doesn't keep auto experiments or contextual bandits, so the result's
-     * {@code experiments} list is empty. To reduce a whole payload, use
-     * {@link PayloadReducer#reducePayload}. Safe for concurrent use.
+     * <p>The payload is the one held by this client's feature repository: its features, saved
+     * groups and contextual bandit definitions. The result keeps only the bandit definitions its
+     * remaining rules reference, and has no {@code contextualBandits} key when the repository holds
+     * none. The repository doesn't keep auto experiments, so the result's {@code experiments} list
+     * is empty. To reduce a whole payload, use {@link PayloadReducer#reducePayload}. Safe for
+     * concurrent use.
      *
      * @param userContext the attributes known for the user; {@code null} for none
      * @param options     filters and prerequisite handling; {@code null} for defaults
-     * @return a new payload JSON object with {@code features}, {@code experiments} and {@code savedGroups}
+     * @return a new payload JSON object with {@code features}, {@code experiments},
+     *         {@code savedGroups} and, when present, {@code contextualBandits}
      */
     public JsonObject reducePayload(@Nullable UserContext userContext, @Nullable ReducePayloadOptions options) {
         JsonObject attributes = new JsonObject();
@@ -991,6 +994,10 @@ public class GrowthBookClient {
                 payload.add("features", features);
             }
             payload.add("savedGroups", snapshot.getParsedSavedGroups());
+            JsonObject contextualBandits = snapshot.getParsedContextualBandits();
+            if (contextualBandits != null && contextualBandits.size() > 0) {
+                payload.add("contextualBandits", contextualBandits.deepCopy());
+            }
         }
         return PayloadReducer.reducePayload(payload, attributes, options);
     }
