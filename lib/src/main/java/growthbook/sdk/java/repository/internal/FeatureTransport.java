@@ -51,6 +51,11 @@ public interface FeatureTransport {
      * Receives the events of one server-sent events connection.
      */
     interface SseListener {
+        /**
+         * The stream is open: the server answered {@code 200 text/event-stream}, and the transport
+         * has confirmed the stream is live (see the implementation). Called at most once, and only
+         * before {@link #onClosed()} or {@link #onFailure}.
+         */
         void onOpen();
 
         void onEvent(@Nullable String type, String data);
@@ -62,7 +67,10 @@ public interface FeatureTransport {
 
         /**
          * The connection failed or was lost.
+         *
+         * @param error      the failure, or {@code null} when the server's response alone was unusable
+         * @param httpStatus the response status when the server answered, otherwise {@code null}
          */
-        void onFailure(@Nullable Throwable error);
+        void onFailure(@Nullable Throwable error, @Nullable Integer httpStatus);
     }
 }

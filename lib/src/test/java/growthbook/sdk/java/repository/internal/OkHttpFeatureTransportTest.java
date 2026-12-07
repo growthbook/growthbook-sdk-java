@@ -24,6 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.binaryEqualTo;
@@ -270,6 +271,7 @@ class OkHttpFeatureTransportTest {
 
         // Then
         assertTrue(listener.failed.await(5, TimeUnit.SECONDS));
+        assertEquals(Integer.valueOf(503), listener.failureStatus.get());
         assertEquals(0, listener.openCount.get());
         assertEquals(0, listener.closedCount.get());
     }
@@ -347,6 +349,7 @@ class OkHttpFeatureTransportTest {
         private final AtomicInteger openCount = new AtomicInteger();
         private final AtomicInteger closedCount = new AtomicInteger();
         private final AtomicInteger failureCount = new AtomicInteger();
+        private final AtomicReference<Integer> failureStatus = new AtomicReference<>();
         private final CountDownLatch received;
         private final CountDownLatch closed = new CountDownLatch(1);
         private final CountDownLatch failed = new CountDownLatch(1);
@@ -373,7 +376,8 @@ class OkHttpFeatureTransportTest {
         }
 
         @Override
-        public void onFailure(@Nullable Throwable error) {
+        public void onFailure(@Nullable Throwable error, @Nullable Integer httpStatus) {
+            failureStatus.set(httpStatus);
             failureCount.incrementAndGet();
             failed.countDown();
         }

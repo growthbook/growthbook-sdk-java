@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * {@link FeatureTransport} over OkHttp. Feature fetches use the given client; events use a
  * second client without timeouts and without a cache, created on first use and released by
- * {@link #closeEvents()}.
+ * {@link #closeEvents()}. An events stream is reported open as soon as OkHttp accepts the
+ * response ({@code 200} with a {@code text/event-stream} content type).
  */
 @Slf4j
 public final class OkHttpFeatureTransport implements FeatureTransport {
@@ -146,7 +147,7 @@ public final class OkHttpFeatureTransport implements FeatureTransport {
 
         @Override
         public void onFailure(@NotNull EventSource eventSource, @Nullable Throwable t, @Nullable Response response) {
-            listener.onFailure(t);
+            listener.onFailure(t, response != null ? response.code() : null);
         }
     }
 }

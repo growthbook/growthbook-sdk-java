@@ -17,6 +17,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,6 +25,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * {@link FeatureTransport} over {@link HttpURLConnection}, with no HTTP library. Bodies are read
  * as UTF-8; the body of an error status is not read, since no read timeout bounds it. Each events connection reads on its own daemon thread until it ends or is cancelled.
+ *
+ * <p>An events stream is reported open only once a {@code 200 text/event-stream} response has
+ * delivered its first line, comment lines included. Any other status, another content type, or a
+ * stream that ends before its first line is reported as a failure or an unopened close.
  */
 @Slf4j
 public final class UrlConnectionFeatureTransport implements FeatureTransport {
@@ -75,6 +80,11 @@ public final class UrlConnectionFeatureTransport implements FeatureTransport {
             stream.cancel();
         }
         openStreams.clear();
+    }
+
+    private static boolean isEventStream(@Nullable String contentType) {
+        return contentType != null
+                && contentType.trim().toLowerCase(Locale.ROOT).startsWith(HttpHeaders.SSE_HEADER.getHeader());
     }
 
     private static HttpURLConnection open(String url, String method) throws IOException {
@@ -175,10 +185,13 @@ public final class UrlConnectionFeatureTransport implements FeatureTransport {
                 opened.setDoInput(true);
                 int code = opened.getResponseCode();
                 if (code != HttpURLConnection.HTTP_OK) {
-                    throw new IOException("SSE connection responded with status " + code);
+                    fail(null, code);
+                    return;
                 }
-                if (!cancelled) {
-                    listener.onOpen();
+                String contentType = opened.getContentType();
+                if (!isEventStream(contentType)) {
+                    fail(new IllegalStateException("Invalid content-type: " + contentType), code);
+                    return;
                 }
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(opened.getInputStream(), StandardCharsets.UTF_8))) {
                     readEvents(reader);
@@ -187,19 +200,28 @@ public final class UrlConnectionFeatureTransport implements FeatureTransport {
                     listener.onClosed();
                 }
             } catch (IOException | RuntimeException e) {
-                if (!cancelled) {
-                    listener.onFailure(e);
-                }
+                fail(e, null);
             } finally {
                 openStreams.remove(this);
                 disconnect();
             }
         }
 
+        private void fail(@Nullable Throwable error, @Nullable Integer httpStatus) {
+            if (!cancelled) {
+                listener.onFailure(error, httpStatus);
+            }
+        }
+
         private void readEvents(BufferedReader reader) throws IOException {
             PendingEvent event = new PendingEvent();
+            boolean reportedOpen = false;
             String line;
             while (!cancelled && (line = reader.readLine()) != null) {
+                if (!reportedOpen) {
+                    reportedOpen = true;
+                    listener.onOpen();
+                }
                 if (line.isEmpty()) {
                     dispatch(event);
                 } else if (!line.startsWith(":")) {
