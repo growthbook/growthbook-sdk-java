@@ -118,7 +118,15 @@ public final class SseSession {
         transport.closeEvents();
     }
 
-    private void connect() {
+    /**
+     * Opens a connection unless the session is closed. Holds the same monitor as {@link #close()},
+     * so a connection is either opened before close, and cancelled by it, or not opened at all.
+     * Opening does not block: both transports read on their own threads.
+     */
+    private synchronized void connect() {
+        if (closed.get()) {
+            return;
+        }
         connected.set(false);
         connection.set(transport.openEvents(eventsUrl, new Listener()));
     }
@@ -225,7 +233,11 @@ public final class SseSession {
         return cause.length() == 0 ? "unknown cause" : cause.toString();
     }
 
-    private void reconnect() {
+    /**
+     * Runs on the retry scheduler. {@link Handler#beforeReconnect()} may take a while (it fetches
+     * features), and the session can be closed meanwhile; {@link #connect()} checks again.
+     */
+    void reconnect() {
         reconnectScheduled.set(false);
         if (closed.get()) {
             return;
