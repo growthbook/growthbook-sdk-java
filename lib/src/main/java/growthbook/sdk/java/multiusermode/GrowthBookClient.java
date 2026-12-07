@@ -328,8 +328,9 @@ public class GrowthBookClient {
      * keyed by experiment key.
      *
      * <p>Thread-safe and read-only: returns a defensive, unmodifiable snapshot. Returns an empty map —
-     * never {@code null} — before any experiment has been run. Experiments with a {@code null} key are
-     * not tracked.
+     * never {@code null} — before any experiment has been run, and always after {@link #shutdown()},
+     * including for evaluations still in flight when shutdown ran. Experiments with a {@code null}
+     * key are not tracked.
      *
      * @return an unmodifiable snapshot of the most recent experiment results
      */
@@ -1092,7 +1093,7 @@ public class GrowthBookClient {
         featureRepositoryProvider.shutdown();
         this.remoteEvalCoordinator.shutdown();
         listenerExecutor.shutdown();
-        this.experimentSubscriptions.clear();
+        this.experimentSubscriptions.close();
         // Flush registered plugins (including the built-in tracking plugin) so
         // any buffered events are sent before the client is discarded.
         this.pluginRegistry.closeAll();

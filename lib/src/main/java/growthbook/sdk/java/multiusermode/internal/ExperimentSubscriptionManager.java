@@ -29,6 +29,8 @@ public final class ExperimentSubscriptionManager {
     private final List<ExperimentRunCallback> callbacks = new CopyOnWriteArrayList<>();
     private final Map<String, AssignedExperiment> assigned = new ConcurrentHashMap<>();
     private final Map<String, ExperimentResult<?>> lastResults = new ConcurrentHashMap<>();
+    private final Object resultsLock = new Object();
+    private boolean resultsClosed; // guarded by resultsLock
 
     /**
      * Registers an experiment run callback.
@@ -51,7 +53,12 @@ public final class ExperimentSubscriptionManager {
         // under one shared sentinel entry.
         String key = experiment.getKey() != null ? experiment.getKey() : "";
         if (experiment.getKey() != null) {
-            this.lastResults.put(experiment.getKey(), PayloadUtils.copyResult(result));
+            ExperimentResult<?> copy = PayloadUtils.copyResult(result);
+            synchronized (this.resultsLock) {
+                if (!this.resultsClosed) {
+                    this.lastResults.put(experiment.getKey(), copy);
+                }
+            }
         }
         AssignedExperiment nextAssignment = new AssignedExperiment(
                 experiment.getKey(),
@@ -94,12 +101,17 @@ public final class ExperimentSubscriptionManager {
     }
 
     /**
-     * Drops the tracked assignments and results so a subsequent {@link #getAllResults()} starts empty.
-     * Registered callbacks are left intact. Invoked when the owning client shuts down.
+     * Drops the tracked assignments and results, and permanently stops recording results, so
+     * {@link #getAllResults()} stays empty even when an evaluation that started before this call
+     * publishes after it. Registered callbacks are left intact. Invoked when the owning client
+     * shuts down; idempotent.
      */
-    public void clear() {
+    public void close() {
+        synchronized (this.resultsLock) {
+            this.resultsClosed = true;
+            this.lastResults.clear();
+        }
         this.assigned.clear();
-        this.lastResults.clear();
     }
 
     private <T> boolean hasAssignmentChanged(AssignedExperiment previous, ExperimentResult<T> result) {

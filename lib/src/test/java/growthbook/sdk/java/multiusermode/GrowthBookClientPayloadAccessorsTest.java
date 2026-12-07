@@ -4,7 +4,9 @@ import com.google.gson.JsonObject;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.Feature;
+import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
+import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
 import growthbook.sdk.java.repository.GBFeaturesRepository;
 import growthbook.sdk.java.util.PayloadUtils;
 import org.junit.jupiter.api.DisplayName;
@@ -187,6 +189,75 @@ class GrowthBookClientPayloadAccessorsTest {
 
             // Then
             assertTrue(client.getAllResults().isEmpty());
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: a run still in flight when shutdown completes does not record its result")
+    void runInFlightDuringShutdownIsNotRecorded() {
+        // Given
+        GBFeaturesRepository repository = createMockRepository();
+        GBFeaturesRepository.GBFeaturesRepositoryBuilder builder = createMockBuilder(repository);
+
+        try (MockedStatic<GBFeaturesRepository> mocked = mockStatic(GBFeaturesRepository.class)) {
+            mocked.when(GBFeaturesRepository::builder).thenReturn(builder);
+            Options options = createDefaultOptions(null);
+            ShutdownOnTrack shutdownOnTrack = new ShutdownOnTrack();
+            options.setTrackingCallBackWithUser(shutdownOnTrack);
+            GrowthBookClient client = new GrowthBookClient(options);
+            shutdownOnTrack.client = client;
+            client.initialize();
+            Experiment<String> experiment = Experiment.<String>builder()
+                    .key("client-exp")
+                    .variations(new ArrayList<>(Arrays.asList("control", "variation")))
+                    .build();
+
+            // When
+            ExperimentResult<String> result = client.run(experiment,
+                    UserContext.builder().attributesJson("{\"id\": \"user-1\"}").build());
+
+            // Then
+            assertEquals(1, shutdownOnTrack.calls);
+            assertTrue(result.getInExperiment());
+            assertTrue(client.getAllResults().isEmpty());
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: a run after shutdown does not record its result")
+    void runAfterShutdownIsNotRecorded() {
+        // Given
+        GBFeaturesRepository repository = createMockRepository();
+        GBFeaturesRepository.GBFeaturesRepositoryBuilder builder = createMockBuilder(repository);
+
+        try (MockedStatic<GBFeaturesRepository> mocked = mockStatic(GBFeaturesRepository.class)) {
+            mocked.when(GBFeaturesRepository::builder).thenReturn(builder);
+            GrowthBookClient client = new GrowthBookClient(createDefaultOptions(null));
+            client.initialize();
+            client.shutdown();
+
+            // When
+            client.run(Experiment.<String>builder()
+                    .key("client-exp")
+                    .variations(new ArrayList<>(Arrays.asList("control", "variation")))
+                    .build(), UserContext.builder().build());
+
+            // Then
+            assertTrue(client.getAllResults().isEmpty());
+        }
+    }
+
+    /** Shuts the client down from inside the tracking callback, i.e. mid-run, before results are published. */
+    private static final class ShutdownOnTrack implements TrackingCallbackWithUser {
+        private GrowthBookClient client;
+        private int calls;
+
+        @Override
+        public <ValueType> void onTrack(Experiment<ValueType> experiment,
+                                        ExperimentResult<ValueType> experimentResult,
+                                        UserContext userContext) {
+            calls++;
+            client.shutdown();
         }
     }
 }
