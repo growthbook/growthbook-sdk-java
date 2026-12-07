@@ -90,6 +90,40 @@ class SseSessionTest {
     }
 
     @Test
+    @DisplayName("Does not open a stream when the session is closed while catching up before a reconnect")
+    void doesNotReconnectWhenClosedDuringCatchUp() {
+        // Given
+        FakeTransport transport = new FakeTransport();
+        RecordingHandler handler = new RecordingHandler();
+        SseSession session = new SseSession(transport, EVENTS_URL, SLOW_RETRIES, handler);
+        handler.onBeforeReconnect = session::close;
+        session.start(true);
+
+        // When
+        session.reconnect();
+
+        // Then
+        assertEquals(1, handler.reconnects.get());
+        assertEquals(1, transport.openCount());
+        assertFalse(session.isConnected());
+    }
+
+    @Test
+    @DisplayName("Does not open a stream when started after close")
+    void doesNotStartAfterClose() {
+        // Given
+        FakeTransport transport = new FakeTransport();
+        SseSession session = new SseSession(transport, EVENTS_URL, SLOW_RETRIES, new RecordingHandler());
+        session.close();
+
+        // When
+        session.start(true);
+
+        // Then
+        assertEquals(0, transport.openCount());
+    }
+
+    @Test
     @DisplayName("Acts only on the first end of a connection while a reconnect is pending")
     void schedulesOneReconnectWhilePending() {
         // Given
@@ -439,6 +473,8 @@ class SseSessionTest {
         private final List<String> payloads = new CopyOnWriteArrayList<>();
         private final AtomicInteger changes = new AtomicInteger();
         private final AtomicInteger reconnects = new AtomicInteger();
+        private volatile Runnable onBeforeReconnect = () -> {
+        };
 
         @Override
         public void onFeatures(@Nullable String featuresJson) {
@@ -453,6 +489,7 @@ class SseSessionTest {
         @Override
         public void beforeReconnect() {
             reconnects.incrementAndGet();
+            onBeforeReconnect.run();
         }
     }
 }
