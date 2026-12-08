@@ -579,11 +579,13 @@ final class WhatwgUrl {
             if (digits.isEmpty()) {
                 return BigInteger.ZERO;
             }
-            try {
-                return new BigInteger(digits, radix);
-            } catch (NumberFormatException e) {
-                return null;
+            for (int i = 0; i < digits.length(); i++) {
+                char c = digits.charAt(i);
+                if (c > 0x7F || Character.digit(c, radix) < 0) {
+                    return null;
+                }
             }
+            return new BigInteger(digits, radix);
         }
     }
 

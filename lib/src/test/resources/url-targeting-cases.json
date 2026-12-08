@@ -937,6 +937,30 @@
         }
       ],
       false
+    ],
+    [
+      "url: signed IPv4 part is invalid",
+      "https://-1.2.3.4/a",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "255.2.3.4/a"
+        }
+      ],
+      false
+    ],
+    [
+      "url: signed IPv4 part does not match its wildcard",
+      "https://-1.2.3.4/a",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "*"
+        }
+      ],
+      false
     ]
   ]
 }
