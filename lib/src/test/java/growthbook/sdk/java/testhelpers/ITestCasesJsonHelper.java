@@ -27,4 +27,6 @@ interface ITestCasesJsonHelper {
     JsonArray decryptionTestCases();
 
     JsonArray getStickyBucketTestCases();
+
+    JsonArray urlRedirectTestCases();
 }
