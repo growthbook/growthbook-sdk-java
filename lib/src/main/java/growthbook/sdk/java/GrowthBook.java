@@ -251,7 +251,22 @@ public class GrowthBook implements IGrowthBook {
         }
     }
 
+    /**
+     * The evaluation context for the next evaluation. With local evaluation it carries the
+     * features and saved groups the {@link GBContext} holds now, so a later
+     * {@link GBContext#setFeaturesJson(String)}, {@link GBContext#setFeatures(Map)} or
+     * {@link GBContext#setSavedGroups(JsonObject)} is seen. With remote evaluation they come from the
+     * last remote response instead.
+     */
     private EvaluationContext getEvaluationContext() {
+        GlobalContext global = this.evaluationContext.getGlobal();
+        if (!this.context.isRemoteEvalEnabled() && global != null) {
+            if (global.getFeatures() != this.context.getFeatures()) {
+                global.setFeatures(this.context.getFeatures());
+                global.setDerivedStickyIdentifierAttributes(null);
+            }
+            global.setSavedGroups(this.context.getSavedGroups());
+        }
         // Reset the stackContext for every evaluation.
         this.evaluationContext.setStack(new EvaluationContext.StackContext());
         this.evaluationContext.setStickyBucketDocWriter(
