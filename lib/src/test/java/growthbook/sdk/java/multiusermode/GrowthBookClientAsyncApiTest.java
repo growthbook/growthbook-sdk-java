@@ -9,6 +9,7 @@ import growthbook.sdk.java.model.StickyAssignmentsDocument;
 import growthbook.sdk.java.model.TypedKey;
 import growthbook.sdk.java.model.VariationMeta;
 import growthbook.sdk.java.multiusermode.configurations.Options;
+import growthbook.sdk.java.plugin.GrowthBookPlugin;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
 import growthbook.sdk.java.stickyBucketing.AsyncStickyBucketService;
@@ -201,6 +202,67 @@ class GrowthBookClientAsyncApiTest {
         } finally {
             client.shutdown();
         }
+    }
+
+    @Test
+    @Timeout(30)
+    void shutdownLetsAnEvaluationInItsTrackingCallbackReachThePluginsBeforeTheyClose() throws Exception {
+        ForeignThreadStickyService service = new ForeignThreadStickyService();
+        CountDownLatch inTracking = new CountDownLatch(1);
+        CountDownLatch releaseTracking = new CountDownLatch(1);
+        TrackingCallbackWithUser tracking = new TrackingCallbackWithUser() {
+            @Override
+            public <ValueType> void onTrack(Experiment<ValueType> experiment,
+                                            ExperimentResult<ValueType> result,
+                                            UserContext userContext) {
+                inTracking.countDown();
+                try {
+                    releaseTracking.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        List<String> pluginCalls = new CopyOnWriteArrayList<>();
+        GrowthBookPlugin plugin = new GrowthBookPlugin() {
+            @Override
+            public <V> void onExperimentViewed(Experiment<V> experiment, ExperimentResult<V> result) {
+                pluginCalls.add("viewed " + experiment.getKey());
+            }
+
+            @Override
+            public void close() {
+                pluginCalls.add("close");
+            }
+        };
+        // Hold the read until the evaluation is attached, so it runs on the client's executor.
+        CountDownLatch fetchGate = new CountDownLatch(1);
+        service.fetchGate = fetchGate;
+        GrowthBookClient client = new GrowthBookClient(Options.builder()
+                .asyncStickyBucketService(service)
+                .stickyBucketIdentifierAttributes(Collections.singletonList("id"))
+                .trackingCallBackWithUser(tracking)
+                .plugins(Collections.singletonList(plugin))
+                .build());
+        CompletableFuture<ExperimentResult<String>> evaluation = client.runAsync(experiment("exp-shutdown"), user("u1"));
+        fetchGate.countDown();
+        assertTrue(inTracking.await(10, TimeUnit.SECONDS), "tracking callback did not fire");
+
+        Thread shutdown = new Thread(client::shutdown, "client-shutdown");
+        shutdown.start();
+        // Release the callback only once shutdown is under way: either it already closed the
+        // plugins, or it is waiting for the executor's running work to finish.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!pluginCalls.contains("close") && shutdown.getState() != Thread.State.TIMED_WAITING) {
+            assertTrue(System.nanoTime() < deadline, "shutdown never got under way");
+            Thread.yield();
+        }
+        releaseTracking.countDown();
+        shutdown.join(TimeUnit.SECONDS.toMillis(10));
+
+        assertFalse(shutdown.isAlive());
+        assertTrue(evaluation.isDone());
+        assertEquals(Arrays.asList("viewed exp-shutdown", "close"), pluginCalls);
     }
 
     @Test
