@@ -1169,6 +1169,41 @@ class GrowthBookClientTest {
     }
 
     @Test
+    void reducePayload_keepsTheContextualBanditsReferencedByKeptRules() {
+        String featuresJson = "{\"banner\": {\"defaultValue\": \"control\", \"rules\": ["
+                + "{\"key\": \"banner-exp\", \"contextualBanditRef\": \"cb-used\","
+                + "\"contextualVariations\": [\"control\", \"treatment\"]}]}}";
+        JsonObject usedBandit = jsonUtils.gson.fromJson("{\"version\": 3, \"contexts\": ["
+                + "{\"leafId\": 1, \"condition\": {}, \"weights\": [0.2, 0.8]}]}", JsonObject.class);
+        JsonObject bandits = new JsonObject();
+        bandits.add("cb-used", usedBandit);
+        bandits.add("cb-unused", jsonUtils.gson.fromJson("{\"version\": 1, \"contexts\": []}", JsonObject.class));
+        JsonObject banditsBefore = bandits.deepCopy();
+
+        mockRepository = createMockRepository();
+        mockBuilder = createMockBuilder(mockRepository);
+        when(mockRepository.getFeatureSnapshot()).thenReturn(
+                FeatureSnapshot.of(featuresJson, "{}", new HashMap<>(), new JsonObject(), bandits));
+
+        try (MockedStatic<GBFeaturesRepository> mockedStatic = mockStatic(GBFeaturesRepository.class)) {
+            mockedStatic.when(GBFeaturesRepository::builder).thenReturn(mockBuilder);
+
+            GrowthBookClient client = new GrowthBookClient(createDefaultOptions(null));
+            client.initialize();
+
+            JsonObject reduced = client.reducePayload(UserContext.builder().attributesJson("{\"id\": \"user-1\"}").build());
+
+            JsonObject reducedBandits = reduced.getAsJsonObject("contextualBandits");
+            assertNotNull(reducedBandits);
+            assertEquals(1, reducedBandits.size());
+            assertEquals(usedBandit, reducedBandits.get("cb-used"));
+
+            reducedBandits.getAsJsonObject("cb-used").addProperty("version", 99);
+            assertEquals(banditsBefore, bandits);
+        }
+    }
+
+    @Test
     void reducePayload_beforeInitialize_returnsAnEmptyPayload() {
         GrowthBookClient client = new GrowthBookClient(createDefaultOptions(null));
 
