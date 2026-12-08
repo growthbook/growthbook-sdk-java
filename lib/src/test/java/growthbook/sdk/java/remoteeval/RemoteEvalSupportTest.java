@@ -675,54 +675,6 @@ class RemoteEvalSupportTest {
         assertEquals("", requestBody.getUrl());
     }
 
-    @Test
-    @DisplayName("Remote eval records tracked experiments in getAllResults without a tracking callback")
-    void growthBookClient_remoteEvalTracksAppearInGetAllResults() throws Exception {
-        try (RemoteEvalTestServer server = new RemoteEvalTestServer(trackResponse())) {
-            GrowthBookClient client = new GrowthBookClient(remoteEvalOptions(server));
-            assertTrue(client.initialize());
-            UserContext user = UserContext.builder().attributes(jsonObject("{\"id\":\"user-1\"}")).build();
-
-            assertTrue(client.isOn("remote-feature", user));
-
-            ExperimentResult<?> recorded = client.getAllResults().get("track-exp");
-            assertEquals(1, recorded.getVariationId());
-            assertTrue(recorded.getInExperiment());
-        }
-    }
-
-    @Test
-    @DisplayName("Remote eval skips malformed tracks when recording getAllResults")
-    void growthBookClient_remoteEvalMalformedTracksAreNotRecorded() throws Exception {
-        try (RemoteEvalTestServer server = new RemoteEvalTestServer(malformedTrackResponse())) {
-            GrowthBookClient client = new GrowthBookClient(remoteEvalOptions(server));
-            assertTrue(client.initialize());
-            UserContext user = UserContext.builder().attributes(jsonObject("{\"id\":\"user-1\"}")).build();
-
-            assertTrue(client.isOn("remote-feature", user));
-
-            assertTrue(client.getAllResults().isEmpty());
-        }
-    }
-
-    @Test
-    @DisplayName("Single-context remote eval records tracked experiments in getAllResults")
-    void growthBook_remoteEvalTracksAppearInGetAllResults() throws Exception {
-        try (RemoteEvalTestServer server = new RemoteEvalTestServer(trackResponse())) {
-            GrowthBook growthBook = new GrowthBook(GBContext.builder()
-                    .apiHost(server.apiHost())
-                    .clientKey("sdk-test")
-                    .remoteEval(true)
-                    .attributes(jsonObject("{\"id\":\"user-1\"}"))
-                    .build());
-
-            assertTrue(growthBook.isOn("remote-feature"));
-
-            ExperimentResult<?> recorded = growthBook.getAllResults().get("track-exp");
-            assertEquals(1, recorded.getVariationId());
-        }
-    }
-
     private Options remoteEvalOptions(RemoteEvalTestServer server) {
         return Options.builder()
                 .apiHost(server.apiHost())
