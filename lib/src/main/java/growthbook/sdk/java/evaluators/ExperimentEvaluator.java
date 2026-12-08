@@ -1,6 +1,7 @@
 package growthbook.sdk.java.evaluators;
 
 import com.google.gson.JsonObject;
+import growthbook.sdk.java.evaluators.internal.UrlTargeting;
 import growthbook.sdk.java.model.GeneratedStickyBucketAssignmentDocModel;
 import growthbook.sdk.java.multiusermode.ExperimentTracker;
 import growthbook.sdk.java.util.GrowthBookJsonUtils;
@@ -62,8 +63,15 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
             return getExperimentResult(context, experiment, -1, false, featureId, null, null);
         }
 
+        String evaluationUrl = evaluationUrl(context);
+
+        if (experiment.getUrlPatterns() != null
+                && !UrlTargeting.isUrlTargeted(evaluationUrl, experiment.getUrlPatterns())) {
+            return getExperimentResult(context, experiment, -1, false, featureId, null, null);
+        }
+
         // Query string overrides
-        Integer override = GrowthBookUtils.getQueryStringOverride(experiment.getKey(), context.getOptions().getUrl(), experimentVariations.size());
+        Integer override = GrowthBookUtils.getQueryStringOverride(experiment.getKey(), evaluationUrl, experimentVariations.size());
         if (override != null) {
             return getExperimentResult(context, experiment, override, false, featureId, null, null);
         }
@@ -317,6 +325,20 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
         trackExposure(context, experiment, result, context.isSuppressTrackingErrors());
 
         return result;
+    }
+
+    /**
+     * The URL used for URL targeting and query-string overrides: the per-request
+     * {@code UserContext} URL when set, otherwise the client-level {@code Options} URL. The
+     * multi-user client sets the URL per request; the single-context {@code GrowthBook} sets it
+     * on {@code Options}.
+     */
+    @Nullable
+    private static String evaluationUrl(EvaluationContext context) {
+        if (context.getUser() != null && context.getUser().getUrl() != null) {
+            return context.getUser().getUrl();
+        }
+        return context.getOptions().getUrl();
     }
 
     private <ValueType> ExperimentResult<ValueType> getExperimentResult(
