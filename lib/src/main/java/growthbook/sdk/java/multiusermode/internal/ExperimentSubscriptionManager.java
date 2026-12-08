@@ -52,14 +52,7 @@ public final class ExperimentSubscriptionManager {
         // ConcurrentHashMap rejects null keys; a key-less experiment still dedupes,
         // under one shared sentinel entry.
         String key = experiment.getKey() != null ? experiment.getKey() : "";
-        if (experiment.getKey() != null) {
-            ExperimentResult<?> copy = PayloadUtils.copyResult(result);
-            synchronized (this.resultsLock) {
-                if (!this.resultsClosed) {
-                    this.lastResults.put(experiment.getKey(), copy);
-                }
-            }
-        }
+        recordResult(experiment, result);
         AssignedExperiment nextAssignment = new AssignedExperiment(
                 experiment.getKey(),
                 result.getInExperiment(),
@@ -87,8 +80,29 @@ public final class ExperimentSubscriptionManager {
     }
 
     /**
-     * Returns the last {@link ExperimentResult} seen for every experiment run through this manager,
-     * keyed by experiment key. Reflects every run, not only assignment changes.
+     * Records a copy of an evaluated experiment result for {@link #getAllResults()}, last write wins
+     * per key, without notifying callbacks. Ignores experiments with a null key and every call after
+     * {@link #close()}. Serves as the client-wide sink for feature-triggered experiments; thread-safe.
+     *
+     * @param experiment evaluated experiment
+     * @param result     evaluation result
+     */
+    public void recordResult(Experiment<?> experiment, ExperimentResult<?> result) {
+        if (experiment.getKey() == null) {
+            return;
+        }
+        ExperimentResult<?> copy = PayloadUtils.copyResult(result);
+        synchronized (this.resultsLock) {
+            if (!this.resultsClosed) {
+                this.lastResults.put(experiment.getKey(), copy);
+            }
+        }
+    }
+
+    /**
+     * Returns the last {@link ExperimentResult} seen for every experiment run through this manager or
+     * recorded via {@link #recordResult}, keyed by experiment key. Reflects every evaluation, not only
+     * assignment changes.
      *
      * @return an unmodifiable snapshot; empty when no experiment has been run
      */
