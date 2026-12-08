@@ -125,13 +125,17 @@ class GrowthBookContextFeatureUpdateTest {
                 .attributesJson(USER)
                 .build();
         GrowthBook growthBook = new GrowthBook(context);
-        assertTrue(growthBook.isOn(FLAG));
+        try {
+            assertTrue(growthBook.isOn(FLAG));
 
-        // When
-        context.setFeaturesJson(flag(false));
+            // When
+            context.setFeaturesJson(flag(false));
 
-        // Then
-        assertTrue(growthBook.isOn(FLAG));
+            // Then
+            assertTrue(growthBook.isOn(FLAG));
+        } finally {
+            growthBook.destroy();
+        }
     }
 
     private static String flag(boolean value) {
