@@ -1,0 +1,685 @@
+{
+  "_comment": "Generated from the JS SDK isURLTargeted (packages/sdk-js/src/util.ts). Each case: [name, url, urlPatterns, expected].",
+  "cases": [
+    [
+      "simple: host and path match",
+      "https://www.example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "www.example.com/home"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: different path",
+      "https://www.example.com/about",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "www.example.com/home"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: bare host does not match other paths",
+      "https://example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: bare host matches root",
+      "https://example.com/",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: root without trailing slash",
+      "https://example.com",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: trailing slash optional on path",
+      "https://example.com/home/",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: case-insensitive host and path",
+      "https://EXAMPLE.com/Home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: wildcard path",
+      "https://example.com/blog/post-1",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/blog/*"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: wildcard subdomain",
+      "https://shop.example.com/cart",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "*.example.com/cart"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: wildcard does not cross host",
+      "https://example.org/cart",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "*.example.com/cart"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: path-only pattern matches any host",
+      "https://anything.test/checkout",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "/checkout"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: pattern with protocol",
+      "https://example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "https://example.com/home"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: protocol ignored",
+      "http://example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "https://example.com/home"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: explicit port must match",
+      "https://example.com:8080/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: default port is dropped",
+      "https://example.com:443/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: userinfo is ignored",
+      "https://user:pw@example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: query param match",
+      "https://example.com/home?utm=ads&x=1",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home?utm=ads"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: query param mismatch",
+      "https://example.com/home?utm=email",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home?utm=ads"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: query param missing",
+      "https://example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home?utm=ads"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: query param wildcard",
+      "https://example.com/home?utm=anything",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home?utm=*"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: encoded query value is decoded",
+      "https://example.com/s?q=a%20b",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/s?q=a b"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: plus in query is a space",
+      "https://example.com/s?q=a+b",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/s?q=a b"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: first duplicate param wins",
+      "https://example.com/s?q=1&q=2",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/s?q=2"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: hash only compared when targeted",
+      "https://example.com/home#top",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: hash match",
+      "https://example.com/home#top",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home#top"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: hash mismatch",
+      "https://example.com/home#bottom",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home#top"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: hash wildcard needs a hash",
+      "https://example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/home#*"
+        }
+      ],
+      false
+    ],
+    [
+      "simple: regex chars in pattern are literal",
+      "https://example.com/a.b",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/a.b"
+        }
+      ],
+      true
+    ],
+    [
+      "simple: dot is not a wildcard",
+      "https://example.com/axb",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/a.b"
+        }
+      ],
+      false
+    ],
+    [
+      "regex: matches full url",
+      "https://example.com/home",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "^https://example\\.com/home$"
+        }
+      ],
+      true
+    ],
+    [
+      "regex: matches path only",
+      "https://example.com/home",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "^/home$"
+        }
+      ],
+      true
+    ],
+    [
+      "regex: substring match",
+      "https://example.com/products/123",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "products"
+        }
+      ],
+      true
+    ],
+    [
+      "regex: no match",
+      "https://example.com/about",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "products"
+        }
+      ],
+      false
+    ],
+    [
+      "regex: case-sensitive",
+      "https://example.com/HOME",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "/home"
+        }
+      ],
+      false
+    ],
+    [
+      "regex: unescaped slashes",
+      "https://example.com/a/b",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "^/a/b$"
+        }
+      ],
+      true
+    ],
+    [
+      "regex: query string included",
+      "https://example.com/p?ref=x",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "ref=x"
+        }
+      ],
+      true
+    ],
+    [
+      "regex: root path is slash",
+      "https://example.com",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "^https://example\\.com/$"
+        }
+      ],
+      true
+    ],
+    [
+      "regex: invalid regex never matches",
+      "https://example.com/a",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "("
+        }
+      ],
+      false
+    ],
+    [
+      "exclude: excluded path",
+      "https://example.com/admin",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/*"
+        },
+        {
+          "type": "simple",
+          "include": false,
+          "pattern": "example.com/admin"
+        }
+      ],
+      false
+    ],
+    [
+      "exclude: other path still included",
+      "https://example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/*"
+        },
+        {
+          "type": "simple",
+          "include": false,
+          "pattern": "example.com/admin"
+        }
+      ],
+      true
+    ],
+    [
+      "exclude: only exclude rules, not excluded",
+      "https://example.com/home",
+      [
+        {
+          "type": "simple",
+          "include": false,
+          "pattern": "example.com/admin"
+        }
+      ],
+      true
+    ],
+    [
+      "exclude: only exclude rules, excluded",
+      "https://example.com/admin",
+      [
+        {
+          "type": "simple",
+          "include": false,
+          "pattern": "example.com/admin"
+        }
+      ],
+      false
+    ],
+    [
+      "include: any include rule matching is enough",
+      "https://example.com/b",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/a"
+        },
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/b"
+        }
+      ],
+      true
+    ],
+    [
+      "include: missing include flag means include",
+      "https://example.com/a",
+      [
+        {
+          "type": "simple",
+          "pattern": "example.com/a"
+        }
+      ],
+      true
+    ],
+    [
+      "empty: no targets never matches",
+      "https://example.com/a",
+      [],
+      false
+    ],
+    [
+      "type: unknown type never matches",
+      "https://example.com/a",
+      [
+        {
+          "type": "glob",
+          "include": true,
+          "pattern": "example.com/a"
+        }
+      ],
+      false
+    ],
+    [
+      "type: unknown type as exclude does not exclude",
+      "https://example.com/a",
+      [
+        {
+          "type": "glob",
+          "include": false,
+          "pattern": "example.com/a"
+        }
+      ],
+      true
+    ],
+    [
+      "url: empty url, path-only pattern for root",
+      "",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "/"
+        }
+      ],
+      true
+    ],
+    [
+      "url: empty url, host pattern",
+      "",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com"
+        }
+      ],
+      false
+    ],
+    [
+      "url: relative url",
+      "/checkout",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "/checkout"
+        }
+      ],
+      true
+    ],
+    [
+      "url: space in host is invalid",
+      "https://exa mple.com/a",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "*"
+        }
+      ],
+      false
+    ],
+    [
+      "url: non-numeric port is invalid",
+      "https://example.com:port/a",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "*"
+        }
+      ],
+      false
+    ],
+    [
+      "url: empty port is allowed",
+      "https://example.com:/a",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/a"
+        }
+      ],
+      true
+    ],
+    [
+      "url: underscore in host is allowed",
+      "https://my_host.example.com/a",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "my_host.example.com/a"
+        }
+      ],
+      true
+    ],
+    [
+      "url: space in path is encoded",
+      "https://example.com/a b",
+      [
+        {
+          "type": "simple",
+          "include": true,
+          "pattern": "example.com/a%20b"
+        }
+      ],
+      true
+    ],
+    [
+      "url: relative url regex on path",
+      "/checkout?step=2",
+      [
+        {
+          "type": "regex",
+          "include": true,
+          "pattern": "^/checkout\\?step=2$"
+        }
+      ],
+      true
+    ]
+  ]
+}
