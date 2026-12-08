@@ -188,6 +188,44 @@ final class WhatwgUrl {
         return null;
     }
 
+    /** As {@code URL.searchParams.has(name)}. */
+    boolean hasSearchParam(String name) {
+        return firstSearchParam(name) != null;
+    }
+
+    /**
+     * The {@code href} this URL gets after its search parameters are replaced by {@code params}, as
+     * when {@code URL.searchParams} is modified: the query is re-serialized as
+     * {@code application/x-www-form-urlencoded}, and dropped when there are no parameters.
+     */
+    String hrefWithSearchParams(List<String[]> params) {
+        StringBuilder serialized = new StringBuilder();
+        for (String[] param : params) {
+            if (serialized.length() > 0) {
+                serialized.append('&');
+            }
+            serialized.append(formEncode(param[0])).append('=').append(formEncode(param[1]));
+        }
+        String newQuery = serialized.length() == 0 ? null : serialized.toString();
+        return new WhatwgUrl(scheme, username, password, hostname, port, path, newQuery, fragment).href();
+    }
+
+    private static String formEncode(String input) {
+        StringBuilder out = new StringBuilder(input.length());
+        for (byte b : input.getBytes(StandardCharsets.UTF_8)) {
+            char c = (char) (b & 0xFF);
+            if (c == ' ') {
+                out.append('+');
+            } else if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+                    || c == '*' || c == '-' || c == '.' || c == '_') {
+                out.append(c);
+            } else {
+                out.append('%').append(String.format(Locale.ROOT, "%02X", b & 0xFF));
+            }
+        }
+        return out.toString();
+    }
+
     private static boolean isSpecial(String scheme) {
         return SPECIAL_SCHEME_PORTS.containsKey(scheme);
     }

@@ -9,6 +9,7 @@ import growthbook.sdk.java.diagnostics.provider.GrowthBookClientDiagnosticsProvi
 import growthbook.sdk.java.evaluators.ExperimentEvaluator;
 import growthbook.sdk.java.evaluators.FeatureEvaluator;
 import growthbook.sdk.java.evaluators.PayloadReducer;
+import growthbook.sdk.java.evaluators.internal.UrlRedirects;
 import growthbook.sdk.java.exception.FeatureFetchException;
 import growthbook.sdk.java.exception.InvalidOptionsException;
 import growthbook.sdk.java.listener.FeatureRefreshListener;
@@ -702,6 +703,33 @@ public class GrowthBookClient {
         experimentSubscriptions.publishIfChanged(experiment, result);
 
         return result;
+    }
+
+    /**
+     * Returns where this user should be redirected by the given URL-redirect experiments, for the
+     * user's URL ({@link UserContext#getUrl()}, falling back to {@link Options#getUrl()}).
+     *
+     * <p>Mirrors the JS SDK's redirect flow for auto experiments: the experiments are taken in
+     * order, and the first redirect experiment the user is in decides, with no later experiment
+     * run. Each experiment runs as in {@link #run(Experiment, UserContext)}, so tracking callbacks,
+     * subscriptions and sticky bucketing apply. Its {@code urlPatterns} must target the user's URL;
+     * when {@code persistQueryString} is set, that URL's query parameters are carried over. No
+     * redirect applies when the user would land on a URL the experiment already targets, or when
+     * the user's URL or a redirect URL is not absolute. Experiments that are not URL-redirect
+     * experiments are ignored.
+     *
+     * <p>Only computes the URL: navigating there, for example by answering with an HTTP redirect,
+     * is up to the caller. Safe to call concurrently for different users.
+     *
+     * @param experiments URL-redirect experiments, in priority order; null, and null entries, are
+     *                    ignored
+     * @param userContext user context
+     * @return the absolute URL to redirect to, or an empty string when no redirect applies; never
+     *         {@code null}
+     */
+    public String getRedirectUrl(@Nullable List<? extends Experiment<?>> experiments, UserContext userContext) {
+        String currentUrl = userContext.getUrl() != null ? userContext.getUrl() : this.options.getUrl();
+        return UrlRedirects.findRedirectUrl(experiments, currentUrl, experiment -> run(experiment, userContext));
     }
 
     /**

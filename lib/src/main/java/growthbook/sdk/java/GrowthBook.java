@@ -10,6 +10,7 @@ import com.google.gson.JsonObject;
 import growthbook.sdk.java.callback.ExperimentRunCallback;
 import growthbook.sdk.java.evaluators.ConditionEvaluator;
 import growthbook.sdk.java.evaluators.ExperimentEvaluator;
+import growthbook.sdk.java.evaluators.internal.UrlRedirects;
 import growthbook.sdk.java.evaluators.FeatureEvaluator;
 import growthbook.sdk.java.exception.FeatureFetchException;
 import growthbook.sdk.java.model.AssignedExperiment;
@@ -371,6 +372,31 @@ public class GrowthBook implements IGrowthBook {
         GrowthBookUtils.fireSubscriptions(this.assigned, this.callbacks, experiment, result);
 
         return result;
+    }
+
+    /**
+     * Returns where the user should be redirected by the given URL-redirect experiments, for the
+     * context URL ({@link GBContext#getUrl()}).
+     *
+     * <p>Mirrors the JS SDK's redirect flow for auto experiments: the experiments are taken in
+     * order, and the first redirect experiment the user is in decides, with no later experiment
+     * run. Each experiment runs as in {@link #run(Experiment)}, so tracking callbacks and sticky
+     * bucketing apply. Its {@code urlPatterns} must target the context URL; when
+     * {@code persistQueryString} is set, the context URL's query parameters are carried over. No
+     * redirect applies when the user would land on a URL the experiment already targets, or when
+     * the context URL or a redirect URL is not absolute. Experiments that are not URL-redirect
+     * experiments are ignored.
+     *
+     * <p>Only computes the URL: navigating there, for example by answering with an HTTP redirect,
+     * is up to the caller.
+     *
+     * @param experiments URL-redirect experiments, in priority order; null, and null entries, are
+     *                    ignored
+     * @return the absolute URL to redirect to, or an empty string when no redirect applies; never
+     *         {@code null}
+     */
+    public String getRedirectUrl(@Nullable List<? extends Experiment<?>> experiments) {
+        return UrlRedirects.findRedirectUrl(experiments, this.context.getUrl(), experiment -> run(experiment));
     }
 
     /**
