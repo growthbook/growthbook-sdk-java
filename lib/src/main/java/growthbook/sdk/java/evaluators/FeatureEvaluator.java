@@ -3,6 +3,7 @@ package growthbook.sdk.java.evaluators;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
+import growthbook.sdk.java.callback.ExperimentResultSink;
 import growthbook.sdk.java.util.GrowthBookJsonUtils;
 import growthbook.sdk.java.util.GrowthBookUtils;
 import growthbook.sdk.java.model.bandit.ContextualBandit;
@@ -389,6 +390,7 @@ public class FeatureEvaluator implements IFeatureEvaluator {
         }
 
         ExperimentResult<T> result = experimentEvaluator.evaluateExperiment(experiment, context, key);
+        reportExperimentResult(context, experiment, result);
 
         boolean inExperiment = result.getInExperiment()
                 && (result.getPassThrough() == null || !result.getPassThrough());
@@ -407,6 +409,19 @@ public class FeatureEvaluator implements IFeatureEvaluator {
                 .build();
         dispatchFeatureUsage(context, key, experimentFeatureResult);
         return experimentFeatureResult;
+    }
+
+    /**
+     * Reports a feature-triggered experiment to the context's {@link ExperimentResultSink}, whether
+     * or not the user was bucketed in — matching the JS SDK, whose {@code getAllResults()} reflects
+     * every evaluated experiment. No-op when no sink is set or the experiment has no key.
+     */
+    private static <T> void reportExperimentResult(EvaluationContext context, Experiment<T> experiment,
+                                                   ExperimentResult<T> result) {
+        ExperimentResultSink sink = context.getExperimentResultSink();
+        if (sink != null && experiment.getKey() != null) {
+            sink.record(experiment, result);
+        }
     }
 
     private <T> FeatureResult<T> defaultValueResult(Feature<T> feature, String key, EvaluationContext context) {

@@ -208,6 +208,7 @@ public class GrowthBook implements IGrowthBook {
         EvaluationContext evalContext = new EvaluationContext(globalContext, userContext,
                 new EvaluationContext.StackContext(), options);
         evalContext.setPluginRegistry(this.pluginRegistry);
+        evalContext.setExperimentResultSink(this::recordExperimentResult);
         return evalContext;
     }
 
@@ -375,13 +376,17 @@ public class GrowthBook implements IGrowthBook {
         ExperimentResult<ValueType> result = experimentEvaluatorEvaluator
                 .evaluateExperiment(experiment, getEvaluationContext(), null);
 
-        if (experiment.getKey() != null) {
-            this.lastResults.put(experiment.getKey(), PayloadUtils.copyResult(result));
-        }
+        recordExperimentResult(experiment, result);
 
         GrowthBookUtils.fireSubscriptions(this.assigned, this.callbacks, experiment, result);
 
         return result;
+    }
+
+    private void recordExperimentResult(Experiment<?> experiment, ExperimentResult<?> result) {
+        if (experiment.getKey() != null) {
+            this.lastResults.put(experiment.getKey(), PayloadUtils.copyResult(result));
+        }
     }
 
     /**
@@ -808,8 +813,9 @@ public class GrowthBook implements IGrowthBook {
     }
 
     /**
-     * The last {@link ExperimentResult} observed for every experiment run through this instance so
-     * far, keyed by experiment key.
+     * The last {@link ExperimentResult} observed for every experiment evaluated by this instance so
+     * far, keyed by experiment key — from direct {@link #run(Experiment)} calls and from experiments
+     * triggered by feature rules, whether or not the user was bucketed in. Last write wins per key.
      *
      * <p>Read-only: returns a defensive, unmodifiable snapshot. Returns an empty map — never
      * {@code null} — before any experiment has been run. Experiments with a {@code null} key are not

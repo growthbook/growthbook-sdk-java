@@ -324,8 +324,10 @@ public class GrowthBookClient {
     }
 
     /**
-     * The last {@link ExperimentResult} observed for every experiment run through this client so far,
-     * keyed by experiment key.
+     * The last {@link ExperimentResult} observed for every experiment evaluated through this client so
+     * far, keyed by experiment key, across all users — from direct {@link #run(Experiment, UserContext)}
+     * calls and from experiments triggered by feature rules, whether or not the user was bucketed in.
+     * Last write wins per key.
      *
      * <p>Thread-safe and read-only: returns a defensive, unmodifiable snapshot. Returns an empty map —
      * never {@code null} — before any experiment has been run, and always after {@link #shutdown()},
@@ -1392,6 +1394,7 @@ public class GrowthBookClient {
         context.setPluginRegistry(this.pluginRegistry);
         context.setSharedExperimentTracker(this.exposureTracker);
         context.setSuppressTrackingErrors(true);
+        context.setExperimentResultSink(this.experimentSubscriptions::recordResult);
         return context;
     }
 
