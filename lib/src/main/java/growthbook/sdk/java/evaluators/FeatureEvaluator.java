@@ -17,6 +17,7 @@ import growthbook.sdk.java.model.Feature;
 import growthbook.sdk.java.model.FeatureResult;
 import growthbook.sdk.java.model.FeatureResultSource;
 import growthbook.sdk.java.model.FeatureRule;
+import growthbook.sdk.java.model.TrackData;
 import growthbook.sdk.java.multiusermode.configurations.EvaluationContext;
 import growthbook.sdk.java.multiusermode.usage.FeatureUsageCallbackWithUser;
 import growthbook.sdk.java.plugin.PluginRegistry;
@@ -336,6 +337,7 @@ public class FeatureEvaluator implements IFeatureEvaluator {
             return null;
         }
 
+        reportRemoteEvaluationTracks(rule.getTracks(), context);
         experimentEvaluator.fireRemoteEvaluationTracks(rule.getTracks(), context);
 
         T value = (T) GrowthBookJsonUtils.unwrap(rule.getForce().getValue());
@@ -414,13 +416,43 @@ public class FeatureEvaluator implements IFeatureEvaluator {
     /**
      * Reports a feature-triggered experiment to the context's {@link ExperimentResultSink}, whether
      * or not the user was bucketed in — matching the JS SDK, whose {@code getAllResults()} reflects
-     * every evaluated experiment. No-op when no sink is set or the experiment has no key.
+     * every evaluated experiment. No-op when no sink is set or the experiment has no key. A throwing
+     * sink is logged and ignored, so it can never change the evaluated feature value.
      */
     private static <T> void reportExperimentResult(EvaluationContext context, Experiment<T> experiment,
                                                    ExperimentResult<T> result) {
         ExperimentResultSink sink = context.getExperimentResultSink();
-        if (sink != null && experiment.getKey() != null) {
+        if (sink == null || experiment.getKey() == null) {
+            return;
+        }
+        try {
             sink.record(experiment, result);
+        } catch (RuntimeException e) {
+            log.error("Experiment result sink failed for experiment={}", experiment.getKey(), e);
+        }
+    }
+
+    /**
+     * Reports experiments assigned by remote evaluation, which arrive as {@code tracks} on a forced
+     * rule, to the context's {@link ExperimentResultSink}. Runs independently of tracking callbacks
+     * and exposure de-duplication, so results are recorded even when no callback or plugin is
+     * configured or the exposure was already fired. Malformed entries are skipped, using the same
+     * rules as {@link ExperimentEvaluator#fireRemoteEvaluationTracks}. The JS SDK only fires
+     * exposures for these; recording them keeps {@code getAllResults()} useful under remote evaluation.
+     */
+    private static <T> void reportRemoteEvaluationTracks(@Nullable List<TrackData<T>> tracks,
+                                                         EvaluationContext context) {
+        if (tracks == null || context.getExperimentResultSink() == null) {
+            return;
+        }
+        for (TrackData<T> track : tracks) {
+            if (track == null
+                    || track.getExperiment() == null
+                    || track.getResult() == null
+                    || track.getExperiment().getVariations() == null) {
+                continue;
+            }
+            reportExperimentResult(context, track.getExperiment(), track.getResult());
         }
     }
 

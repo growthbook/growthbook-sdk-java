@@ -326,7 +326,8 @@ public class GrowthBookClient {
     /**
      * The last {@link ExperimentResult} observed for every experiment evaluated through this client so
      * far, keyed by experiment key, across all users — from direct {@link #run(Experiment, UserContext)}
-     * calls and from experiments triggered by feature rules, whether or not the user was bucketed in.
+     * calls and from experiments triggered by feature rules (including those assigned by remote
+     * evaluation), whether or not the user was bucketed in.
      * Last write wins per key.
      *
      * <p>Thread-safe and read-only: returns a defensive, unmodifiable snapshot. Returns an empty map —

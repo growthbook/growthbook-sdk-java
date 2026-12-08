@@ -274,7 +274,8 @@ interface IGrowthBook {
     /**
      * The last {@link ExperimentResult} observed for every experiment evaluated so far, keyed by
      * experiment key — from direct {@link #run(Experiment)} calls and from experiments triggered by
-     * feature rules, whether or not the user was bucketed in. Last write wins per key; experiments
+     * feature rules (including those assigned by remote evaluation), whether or not the user was
+     * bucketed in. Last write wins per key; experiments
      * with a {@code null} key are not tracked.
      *
      * @return an unmodifiable snapshot of the most recent experiment results; empty (not {@code null})

@@ -815,7 +815,8 @@ public class GrowthBook implements IGrowthBook {
     /**
      * The last {@link ExperimentResult} observed for every experiment evaluated by this instance so
      * far, keyed by experiment key — from direct {@link #run(Experiment)} calls and from experiments
-     * triggered by feature rules, whether or not the user was bucketed in. Last write wins per key.
+     * triggered by feature rules (including those assigned by remote evaluation), whether or not the
+     * user was bucketed in. Last write wins per key.
      *
      * <p>Read-only: returns a defensive, unmodifiable snapshot. Returns an empty map — never
      * {@code null} — before any experiment has been run. Experiments with a {@code null} key are not
