@@ -201,6 +201,42 @@ Options options = Options.builder()
 GrowthBookClient gb = new GrowthBookClient(options);
 ```
 
+### JDBC cache adapter
+
+The optional `growthbook-cache-jdbc` module provides a `GbCacheManager` that stores the cached payload in a relational database table, so several application instances can share it without Redis. It uses only `java.sql`: you supply the `DataSource` and the JDBC driver, and own connection pooling.
+
+```groovy
+dependencies {
+    implementation 'io.growthbook.sdk:growthbook-sdk-java:<version>'
+    implementation 'io.growthbook.sdk:growthbook-sdk-java-cache-jdbc:<version>'
+}
+```
+
+```java
+import growthbook.sdk.java.cache.jdbc.JdbcDialect;
+import growthbook.sdk.java.cache.jdbc.JdbcGbCacheManager;
+
+Options options = Options.builder()
+        .apiHost("https://cdn.growthbook.io")
+        .clientKey("sdk-abc123")
+        .cacheMode(CacheMode.CUSTOM)
+        .cacheManager(JdbcGbCacheManager.builder(dataSource)
+                .tableName("gb_cache")
+                .dialect(JdbcDialect.POSTGRESQL)
+                .buildManager())
+        .build();
+```
+
+By default the adapter creates the table on startup (`CREATE TABLE IF NOT EXISTS`). `JdbcDialect` only chooses the column type of the payload column: `GENERIC` (`CLOB`), `POSTGRESQL` (`TEXT`) or `MYSQL` (`LONGTEXT`). For other databases, or when the application user may not run DDL, call `autoCreateTable(false)` and create the table yourself:
+
+```sql
+CREATE TABLE gb_cache (
+  cache_key  VARCHAR(255) PRIMARY KEY,
+  content    TEXT,          -- CLOB / LONGTEXT, depending on the database
+  updated_at BIGINT NOT NULL
+);
+```
+
 ### STALE_WHILE_REVALIDATE (default)
 
 With the SWR strategy, the repository will:

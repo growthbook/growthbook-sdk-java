@@ -15,6 +15,7 @@ via JitPack) and versioned by release-please.
 | `lib` | The SDK itself (`growthbook.sdk.java`). Evaluators, feature repository, models, caching SPI, sticky bucketing, plugins. |
 | `growthbook-cache-jcache` | Cache adapter for any JSR-107 provider. |
 | `growthbook-cache-caffeine` | Cache adapter backed by Caffeine. |
+| `growthbook-cache-jdbc` | Cache adapter that stores payloads in a relational database table through a consumer-supplied `DataSource`. |
 | `growthbook-cache-redis` | Redis adapters: a `GbCacheManager` (`cache.redis`) and a `StickyBucketService` (`cache.redis.stickybucket`), each in a Jedis and a Lettuce flavour. |
 
 The `growthbook-codegen/` directory exists in the working tree but is **not** in `settings.gradle` —
