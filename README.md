@@ -453,6 +453,10 @@ client.evalFeatureAsync("my-feature", String.class, userContext)
   assignments cannot be read, that evaluation continues with normal bucketing and its assignments
   are not saved, so the variation Redis already holds is never replaced.
 
+## Generating typed feature keys
+
+The `growthbook-codegen` module is a command-line tool that reads your feature definitions from the GrowthBook REST API and generates a Java class of `TypedKey` constants, so a renamed or removed feature becomes a compile error instead of a silent default. With `--check` it fails CI when the committed class no longer matches GrowthBook. See [growthbook-codegen/README.md](growthbook-codegen/README.md) for usage.
+
 ## Contributing
 
 ### Releasing a new version
