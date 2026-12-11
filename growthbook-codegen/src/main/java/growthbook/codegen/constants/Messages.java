@@ -10,6 +10,44 @@ public final class Messages {
     private Messages() {
     }
 
+    public static String authenticationFailed(int httpCode) {
+        return "Authentication failed (HTTP " + httpCode
+                + "). Check that " + EnvVars.API_KEY + " is valid and has read access to features.";
+    }
+
+    public static String apiRequestFailed(int httpCode, String path) {
+        return "GrowthBook API request failed with HTTP " + httpCode + " for " + path;
+    }
+
+    public static String unexpectedRedirect(int httpCode) {
+        return "GrowthBook API responded with a redirect (HTTP " + httpCode
+                + "). Redirects are not followed to protect the API token - check --api-host.";
+    }
+
+    public static String interruptedWhileRetrying() {
+        return "Interrupted while waiting to retry a GrowthBook API request";
+    }
+
+    public static String emptyApiResponse(String path) {
+        return "GrowthBook API returned an empty response for " + path;
+    }
+
+    public static String apiUnreachable(String apiHost, String reason) {
+        return "Failed to reach GrowthBook API at " + apiHost + ": " + reason;
+    }
+
+    public static String apiResponseNotParsable(String reason) {
+        return "Failed to parse GrowthBook API response: " + reason;
+    }
+
+    public static String missingFeaturesArray() {
+        return "Unexpected GrowthBook API response: missing 'features' array";
+    }
+
+    public static String paginationStuck(int offset) {
+        return "GrowthBook API pagination did not advance past offset " + offset;
+    }
+
     public static String reservedConstantName(String featureKey) {
         return "Feature key '" + featureKey + "' maps to the reserved constant name ALL";
     }
