@@ -1250,8 +1250,9 @@ loadScripts(document, 'script');</script>
 <div class="member-signature"><span class="annotations">@Nullable
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type"><a href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html" title="class or interface in java.util" class="external-link">List</a>&lt;<a href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html" title="class or interface in java.lang" class="external-link">String</a>&gt;</span>&nbsp;<span class="element-name">getStickyBucketIdentifierAttributes</span>()</div>
 <div class="block">Attribute keys whose sticky bucket documents are read for every user, in addition to the
- attributes the loaded features' experiments hash on (those are always read). Needed only for
- attributes the SDK cannot derive, such as the hash attribute of an inline experiment.</div>
+ attributes the loaded features' experiments hash on (those are always read). An inline
+ experiment's own attributes are read when it is evaluated; list them here so that
+ <code>GrowthBookClient.prefetchStickyBuckets</code> covers them too.</div>
 </section>
 </li>
 <li>
@@ -1527,8 +1528,9 @@ loadScripts(document, 'script');</script>
 <div class="member-signature"><span class="modifiers">public</span>&nbsp;<span class="return-type">void</span>&nbsp;<span class="element-name">setStickyBucketIdentifierAttributes</span><wbr><span class="parameters">(@Nullable
  <a href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html" title="class or interface in java.util" class="external-link">List</a>&lt;<a href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html" title="class or interface in java.lang" class="external-link">String</a>&gt;&nbsp;stickyBucketIdentifierAttributes)</span></div>
 <div class="block">Attribute keys whose sticky bucket documents are read for every user, in addition to the
- attributes the loaded features' experiments hash on (those are always read). Needed only for
- attributes the SDK cannot derive, such as the hash attribute of an inline experiment.</div>
+ attributes the loaded features' experiments hash on (those are always read). An inline
+ experiment's own attributes are read when it is evaluated; list them here so that
+ <code>GrowthBookClient.prefetchStickyBuckets</code> covers them too.</div>
 </section>
 </li>
 <li>
