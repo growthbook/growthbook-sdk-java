@@ -11,6 +11,7 @@ import growthbook.sdk.java.model.VariationMeta;
 import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
+import growthbook.sdk.java.repository.RefreshMode;
 import growthbook.sdk.java.stickyBucketing.AsyncStickyBucketService;
 import growthbook.sdk.java.stickyBucketing.InMemoryStickyBucketServiceImpl;
 import growthbook.sdk.java.stickyBucketing.StickyBucketService;
@@ -938,6 +939,50 @@ class GrowthBookClientAsyncApiTest {
             assertEquals(stored, client.run(experiment, prefetched).getKey());
         } finally {
             client.shutdown();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void aPrefetchedContextReadsAnAttributeThatOnlyLaterFeaturesHashOn() throws Exception {
+        // The prefetch runs while the only feature experiment hashes on "id". A refresh then adds one
+        // hashing on "deviceId", which the prefetch never read.
+        Experiment<String> experiment = Experiment.<String>builder()
+                .key("exp-prefetch-refresh")
+                .hashAttribute("deviceId")
+                .variations(new ArrayList<>(Arrays.asList("control", "treatment")))
+                .meta(new ArrayList<>(Arrays.asList(
+                        VariationMeta.builder().key("control").build(),
+                        VariationMeta.builder().key("treatment").build())))
+                .build();
+        UserContext user = UserContext.builder().attributesJson("{\"id\":\"u1\",\"deviceId\":\"d1\"}").build();
+        String stored = variationKeyOtherThanHashed(experiment, user);
+        ForeignThreadStickyService service = new ForeignThreadStickyService();
+        service.store.put("deviceId||d1", new StickyAssignmentsDocument("deviceId", "d1",
+                new HashMap<>(Collections.singletonMap("exp-prefetch-refresh__0", stored))));
+        WireMockServer wireMock = featuresServer();
+        GrowthBookClient client = new GrowthBookClient(Options.builder()
+                .apiHost("http://localhost:" + wireMock.port())
+                .clientKey(CLIENT_KEY)
+                .asyncStickyBucketService(service)
+                .build());
+        try {
+            assertTrue(client.initialize());
+            UserContext prefetched = client.prefetchStickyBuckets(user).get(10, TimeUnit.SECONDS);
+            wireMock.stubFor(get(urlPathMatching("/api/features/.*"))
+                    .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                            .withBody("{\"features\":{\"device-feature\":{\"defaultValue\":\"control\",\"rules\":["
+                                    + "{\"key\":\"exp-device\",\"hashAttribute\":\"deviceId\","
+                                    + "\"variations\":[\"control\",\"treatment\"]}]}}}")));
+            client.refreshFeatures(RefreshMode.FORCE);
+
+            assertEquals(stored, client.runAsync(experiment, prefetched).get(10, TimeUnit.SECONDS).getKey());
+            assertEquals(stored, client.run(experiment, prefetched).getKey());
+            client.flushStickyBucketSaves().get(10, TimeUnit.SECONDS);
+            assertEquals(0, service.saveCalls.get(), "the stored variation must not be replaced");
+        } finally {
+            client.shutdown();
+            wireMock.stop();
         }
     }
 

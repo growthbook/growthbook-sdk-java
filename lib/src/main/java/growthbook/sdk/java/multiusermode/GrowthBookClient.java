@@ -1115,11 +1115,11 @@ public class GrowthBookClient {
      * The identifier attributes whose sticky bucket documents an evaluation has to read, or
      * {@code null} when there is nothing to read.
      *
-     * <p>A context that already carries documents was prefetched, or filled in by the caller. A
-     * prefetch reads the attributes the loaded features' experiments hash on and the configured
-     * ones, so the only documents such a context can lack are those for an inline experiment's
-     * other attributes. Evaluating without them would bucket the user again and replace the stored
-     * assignment.
+     * <p>A context that already carries documents was prefetched, or filled in by the caller. The
+     * only documents it can lack are those for an inline experiment's identifiers. A prefetched
+     * context records the identifiers it read. A caller-filled one is taken to cover the attributes
+     * the loaded features' experiments hash on and the configured ones. Evaluating without a
+     * missing document would bucket the user again and replace the stored assignment.
      */
     @Nullable
     private Map<String, String> stickyIdentifiersToRead(UserContext userContext, GlobalContext snapshot,
@@ -1135,16 +1135,32 @@ public class GrowthBookClient {
         if (inlineIdentifierAttributes.isEmpty()) {
             return null;
         }
-        Set<String> notPrefetched = new HashSet<>(inlineIdentifierAttributes);
-        notPrefetched.removeAll(resolveStickyIdentifierAttributes(snapshot));
-        if (notPrefetched.isEmpty()) {
-            return null;
+        Map<String, String> identifiers = StickyAttributeValues.of(
+                mergeGlobalAttributes(userContext.getAttributes()), inlineIdentifierAttributes);
+        if (carried instanceof PrefetchedStickyDocs) {
+            identifiers.entrySet().removeAll(((PrefetchedStickyDocs) carried).identifiersRead.entrySet());
+        } else {
+            identifiers.keySet().removeAll(resolveStickyIdentifierAttributes(snapshot));
         }
-        Map<String, String> identifiers =
-                StickyAttributeValues.of(mergeGlobalAttributes(userContext.getAttributes()), notPrefetched);
         identifiers.entrySet().removeIf(
                 identifier -> carried.containsKey(identifier.getKey() + "||" + identifier.getValue()));
         return identifiers.isEmpty() ? null : identifiers;
+    }
+
+    /**
+     * The documents of a prefetched context, with the identifiers (attribute name to value) the
+     * prefetch read. An identifier that was read and has no document needs no second read; one that
+     * was not read does, even if the features loaded since then hash on it.
+     */
+    private static final class PrefetchedStickyDocs extends ConcurrentHashMap<String, StickyAssignmentsDocument> {
+        private static final long serialVersionUID = 1L;
+
+        private final Map<String, String> identifiersRead;
+
+        PrefetchedStickyDocs(Map<String, StickyAssignmentsDocument> docs, Map<String, String> identifiersRead) {
+            super(docs);
+            this.identifiersRead = new HashMap<>(identifiersRead);
+        }
     }
 
     /** The documents just read, added to those the context already carried. */
@@ -1236,7 +1252,7 @@ public class GrowthBookClient {
                 mergeGlobalAttributes(context.getAttributes()), snapshot, Collections.<String>emptySet());
         return this.stickyBucketManager.fetchAssignments(identifiers)
                 .thenApply(docs -> {
-                    context.setStickyBucketAssignmentDocs(docs);
+                    context.setStickyBucketAssignmentDocs(new PrefetchedStickyDocs(docs, identifiers));
                     return context;
                 });
     }
