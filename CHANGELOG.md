@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/growthbook/growthbook-sdk-java/compare/0.13.0...0.13.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* stop logging a normal sse stream close as a failed reconnect ([#304](https://github.com/growthbook/growthbook-sdk-java/issues/304)) ([be5bdbf](https://github.com/growthbook/growthbook-sdk-java/commit/be5bdbf9f0550bb86e5f5329e52d4e366fa5c8b3))
+
 ## [0.13.0](https://github.com/growthbook/growthbook-sdk-java/compare/0.12.0...0.13.0) (2026-11-21)
 
 ### Features

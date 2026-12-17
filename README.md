@@ -25,48 +25,39 @@
 
 ## Installation
 
-The SDK is published on [JitPack](https://jitpack.io/#growthbook/growthbook-sdk-java).
+The SDK is published to [Maven Central](https://central.sonatype.com/namespace/io.growthbook.sdk) as `io.growthbook.sdk:growthbook-sdk-java`. Replace the version placeholder with the latest release.
 
 ### Gradle
 
 ```groovy
-repositories {
-    maven { url 'https://jitpack.io' }
-}
-
 dependencies {
-    implementation 'com.github.growthbook.growthbook-sdk-java:lib:0.13.0'
+    implementation 'io.growthbook.sdk:growthbook-sdk-java:<version>'
 }
 ```
 
 ### Maven
 
 ```xml
-<repositories>
-    <repository>
-        <id>jitpack.io</id>
-        <url>https://jitpack.io</url>
-    </repository>
-</repositories>
-
 <dependency>
-    <groupId>com.github.growthbook.growthbook-sdk-java</groupId>
-    <artifactId>lib</artifactId>
-    <version>0.13.0</version>
+    <groupId>io.growthbook.sdk</groupId>
+    <artifactId>growthbook-sdk-java</artifactId>
+    <version>VERSION</version>
 </dependency>
 ```
 
 ### Optional modules
 
-Same group and version as `lib`.
+Same group and version as the core artifact.
 
 | Artifact | Adds |
 | --- | --- |
-| `growthbook-cache-caffeine` | A Caffeine-backed feature cache |
-| `growthbook-cache-jcache` | A JSR-107 (JCache) feature cache |
-| `growthbook-cache-redis` | A Redis feature cache and Redis sticky bucket services, for Jedis and Lettuce |
+| `growthbook-sdk-java-cache-caffeine` | A Caffeine-backed feature cache |
+| `growthbook-sdk-java-cache-jcache` | A JSR-107 (JCache) feature cache |
+| `growthbook-sdk-java-cache-redis` | A Redis feature cache and Redis sticky bucket services, for Jedis and Lettuce |
 
-`com.github.growthbook:growthbook-sdk-java:0.13.0` also resolves. It is an aggregate that pulls in `lib` and all three optional modules.
+### JitPack (0.13.0 and earlier)
+
+Releases up to 0.13.0 are only on [JitPack](https://jitpack.io/#growthbook/growthbook-sdk-java), as `com.github.growthbook:growthbook-sdk-java`. Add `https://jitpack.io` to your repositories to use them. Later releases are on JitPack too, but Maven Central is the supported source.
 
 > We are proposing two way of initializing SDK:
 
@@ -230,8 +221,8 @@ The optional `growthbook-cache-caffeine` module provides a Caffeine-backed `GbCa
 
 ```groovy
 dependencies {
-    implementation 'com.github.growthbook.growthbook-sdk-java:lib:0.13.0'
-    implementation 'com.github.growthbook.growthbook-sdk-java:growthbook-cache-caffeine:0.13.0'
+    implementation 'io.growthbook.sdk:growthbook-sdk-java:<version>'
+    implementation 'io.growthbook.sdk:growthbook-sdk-java-cache-caffeine:<version>'
 }
 ```
 
@@ -426,6 +417,8 @@ We use [Release-Please](https://github.com/googleapis/release-please) to automat
    - Create a GitHub Release with release notes
    - Upload build artifacts to the GitHub Release
 
-5. **Jitpack Integration**: Jitpack will automatically detect the new release tag and make it available for download.
+5. **Maven Central**: The same run signs every module and publishes it to Maven Central as `io.growthbook.sdk:*`. If that step fails, rerun the "Publish to Maven Central" workflow with the release tag.
+
+6. **Jitpack Integration**: Jitpack will automatically detect the new release tag and make it available for download.
 
 No manual version updates are required!

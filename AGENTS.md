@@ -3,7 +3,8 @@
 Guidance for AI coding agents working in this repository. `CLAUDE.md` is a symlink to this file.
 
 GrowthBook Java SDK — a feature-flagging and A/B-testing client library, published as
-`com.github.growthbook:growthbook-sdk-java` via JitPack and versioned by release-please.
+`io.growthbook.sdk:growthbook-sdk-java` on Maven Central (and `com.github.growthbook:growthbook-sdk-java`
+via JitPack) and versioned by release-please.
 
 ## Modules
 
@@ -42,6 +43,7 @@ Build with JDK 17 (matches CI). Newer JDKs break the Lombok version used here.
 | `java_versions.yml` | `./gradlew build --info` on JDK 8, 11, 16 — the real Java 8 gate |
 | `conventional-commits.yml` | PR title + release-file guard |
 | `publish-docs.yml`, `release-please.yml` | javadoc; release and publish |
+| `publish-maven-central.yml` | signs and publishes every module to Maven Central; called by `release-please.yml`, or run manually with a tag to retry |
 
 ## Architecture
 
