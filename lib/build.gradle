@@ -57,7 +57,7 @@ dependencies {
     implementation 'org.jetbrains:annotations:24.0.0'
 
     // Use JUnit Jupiter for testing.
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.8.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
     testImplementation 'org.mockito:mockito-inline:4.8.0'
     testImplementation 'com.github.tomakehurst:wiremock-jre8:2.35.0'
 
