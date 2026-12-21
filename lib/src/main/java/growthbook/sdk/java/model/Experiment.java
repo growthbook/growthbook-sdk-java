@@ -166,6 +166,70 @@ public class Experiment<ValueType> {
     ArrayList<UrlTarget> urlPatterns;
 
     /**
+     * For a URL-redirect experiment: when true, the query parameters of the current URL are carried
+     * over to the redirect URL, unless the redirect URL already sets a parameter of the same name.
+     */
+    @Nullable
+    Boolean persistQueryString;
+
+    /**
+     * Same as the all-arguments constructor, without {@code persistQueryString}. Kept for binary
+     * compatibility with callers compiled against earlier versions.
+     */
+    public Experiment(
+            String key,
+            ArrayList<ValueType> variations,
+            @Nullable ArrayList<Double> weights,
+            @Nullable Boolean isActive,
+            @Nullable Double coverage,
+            @Nullable JsonObject conditionJson,
+            @Nullable ArrayList<ParentCondition> parentConditions,
+            @Nullable Namespace namespace,
+            @Nullable Integer force,
+            String hashAttribute,
+            @Nullable Integer hashVersion,
+            @Nullable ArrayList<BucketRange> ranges,
+            @Nullable ArrayList<VariationMeta> meta,
+            @Nullable ArrayList<Filter> filters,
+            @Nullable String seed,
+            @Nullable String name,
+            @Nullable String phase,
+            @Nullable String fallbackAttribute,
+            @Nullable Boolean disableStickyBucketing,
+            @Nullable Integer bucketVersion,
+            @Nullable Integer minBucketVersion,
+            @Nullable Map<String, Object> customFields,
+            @Nullable ArrayList<UrlTarget> urlPatterns
+    ) {
+        this(
+                key,
+                variations,
+                weights,
+                isActive,
+                coverage,
+                conditionJson,
+                parentConditions,
+                namespace,
+                force,
+                hashAttribute,
+                hashVersion,
+                ranges,
+                meta,
+                filters,
+                seed,
+                name,
+                phase,
+                fallbackAttribute,
+                disableStickyBucketing,
+                bucketVersion,
+                minBucketVersion,
+                customFields,
+                urlPatterns,
+                null
+        );
+    }
+
+    /**
      * Same as the all-arguments constructor, without {@code urlPatterns}. Kept for binary
      * compatibility with callers compiled against earlier versions.
      */
@@ -216,6 +280,7 @@ public class Experiment<ValueType> {
                 bucketVersion,
                 minBucketVersion,
                 customFields,
+                null,
                 null
         );
     }
@@ -265,6 +330,7 @@ public class Experiment<ValueType> {
                 disableStickyBucketing,
                 bucketVersion,
                 minBucketVersion,
+                null,
                 null,
                 null
         );

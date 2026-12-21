@@ -83,6 +83,11 @@ public class TestCasesJsonHelper implements ITestCasesJsonHelper {
         return this.testCases.get("stickyBucket").getAsJsonArray();
     }
 
+    @Override
+    public JsonArray urlRedirectTestCases() {
+        return this.testCases.get("urlRedirect").getAsJsonArray();
+    }
+
     // region Initialization
 
     private final JsonObject testCases;
