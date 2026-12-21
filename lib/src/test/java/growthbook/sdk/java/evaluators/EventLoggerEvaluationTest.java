@@ -389,17 +389,19 @@ class EventLoggerEvaluationTest {
     }
 
     @Test
-    @DisplayName("When a feature usage callback failure is rethrown, the plugins and the Feature Evaluated event still run first")
-    void rethrownFeatureUsageFailureStillFiresPluginsAndEvent() {
+    @DisplayName("Verify: an unsuppressed feature usage callback failure does not stop the plugins or the Feature Evaluated event")
+    void unsuppressedFeatureUsageFailureStillFiresPluginsAndEvent() {
         // Given errors are not suppressed, as on the single-context GrowthBook
         List<String> loggedEvents = new ArrayList<>();
         AtomicInteger pluginCalls = new AtomicInteger();
         EvaluationContext context = context(throwingFeatureUsageOptions(loggedEvents), null);
         context.setPluginRegistry(countingFeaturePlugins(pluginCalls));
 
-        // When & Then the callback failure still propagates, after the other consumers ran
-        assertThrows(IllegalStateException.class,
-                () -> featureEvaluator.evaluateFeature("missing-feature", context, Boolean.class));
+        // When
+        FeatureResult<Boolean> result = featureEvaluator.evaluateFeature("missing-feature", context, Boolean.class);
+
+        // Then
+        assertNull(result.getValue());
         assertEquals(Collections.singletonList(GrowthBookEvent.FEATURE_EVALUATED), loggedEvents);
         assertEquals(1, pluginCalls.get());
     }

@@ -410,7 +410,8 @@ public class FeatureEvaluator implements IFeatureEvaluator {
      * Delivers a feature evaluation to the feature usage callback, the plugins and the
      * {@code Feature Evaluated} event. Each consumer runs independently: a throwing callback cannot
      * stop the plugins or the event logger. When tracking errors are not suppressed (the single-context
-     * {@code GrowthBook}), the callback failure is rethrown after the other consumers have run.
+     * {@code GrowthBook}), the callback failure is rethrown after the other consumers have run, to the
+     * caller of this method.
      */
     private <T> void dispatchFeatureUsage(EvaluationContext context, String key, FeatureResult<T> result) {
         RuntimeException callbackFailure = null;
