@@ -412,6 +412,12 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
         }
 
         DeferredTrackingBuffer deferredTracking = context.getDeferredTracking();
+        if (deferredTracking == null
+                && context.getOptions().getTrackingCallBackWithUser() == null
+                && context.getOptions().getEventLogger() == null
+                && context.getPluginRegistry() == null) {
+            return;
+        }
         for (TrackData<ValueType> track : tracks) {
             if (track == null
                     || track.getExperiment() == null

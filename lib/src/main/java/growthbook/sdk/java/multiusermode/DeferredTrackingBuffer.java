@@ -50,8 +50,9 @@ public final class DeferredTrackingBuffer {
             warnCapacityReached();
             return;
         }
-        // Snapshot the exposure now: callers may reuse and mutate the same Experiment/ExperimentResult
-        // (e.g. setKey) between buffering and flush, which would otherwise rewrite the queued event.
+        // Shallow snapshot: a caller that reuses the same Experiment/ExperimentResult and reassigns a
+        // field (e.g. setKey) before the flush does not rewrite the queued event. Nested lists and the
+        // result value are still shared.
         calls.computeIfAbsent(key, k -> new DeferredTrackingCall<>(
                 experiment.toBuilder().build(), result.toBuilder().build(), userContext));
     }

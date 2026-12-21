@@ -13,6 +13,7 @@ import growthbook.sdk.java.multiusermode.configurations.GlobalContext;
 import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import growthbook.sdk.java.multiusermode.usage.EventLoggerDispatch;
+import growthbook.sdk.java.multiusermode.usage.FeatureUsageCallbackWithUser;
 import growthbook.sdk.java.multiusermode.usage.GrowthBookEvent;
 import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
 import growthbook.sdk.java.plugin.GrowthBookPlugin;
@@ -388,6 +389,61 @@ class EventLoggerEvaluationTest {
     }
 
     @Test
+    @DisplayName("When a feature usage callback failure is rethrown, the plugins and the Feature Evaluated event still run first")
+    void rethrownFeatureUsageFailureStillFiresPluginsAndEvent() {
+        // Given errors are not suppressed, as on the single-context GrowthBook
+        List<String> loggedEvents = new ArrayList<>();
+        AtomicInteger pluginCalls = new AtomicInteger();
+        EvaluationContext context = context(throwingFeatureUsageOptions(loggedEvents), null);
+        context.setPluginRegistry(countingFeaturePlugins(pluginCalls));
+
+        // When & Then the callback failure still propagates, after the other consumers ran
+        assertThrows(IllegalStateException.class,
+                () -> featureEvaluator.evaluateFeature("missing-feature", context, Boolean.class));
+        assertEquals(Collections.singletonList(GrowthBookEvent.FEATURE_EVALUATED), loggedEvents);
+        assertEquals(1, pluginCalls.get());
+    }
+
+    @Test
+    @DisplayName("Verify: a suppressed feature usage callback failure still logs the Feature Evaluated event")
+    void suppressedFeatureUsageFailureStillLogsEvent() {
+        // Given errors are suppressed, as on the multi-user client
+        List<String> loggedEvents = new ArrayList<>();
+        EvaluationContext context = context(throwingFeatureUsageOptions(loggedEvents), null);
+        context.setSuppressTrackingErrors(true);
+
+        // When
+        FeatureResult<Boolean> result = featureEvaluator.evaluateFeature("missing-feature", context, Boolean.class);
+
+        // Then
+        assertNull(result.getValue());
+        assertEquals(Collections.singletonList(GrowthBookEvent.FEATURE_EVALUATED), loggedEvents);
+    }
+
+    @Test
+    @DisplayName("Verify: remote evaluation tracks take no tracker entries when nothing consumes them")
+    void remoteEvalTracksWithoutConsumersTakeNoTrackerEntries() {
+        // Given a full one-entry tracker and no callback, event logger, plugins or deferral
+        Options options = Options.builder()
+                .enabled(true)
+                .allowUrlOverrides(false)
+                .build();
+        EvaluationContext context = context(options, null);
+        ExperimentTracker tracker = new ExperimentTracker(1);
+        tracker.trackExperiment("other-user-exposure");
+        context.setSharedExperimentTracker(tracker);
+        ExperimentResult<String> result = ExperimentResult.<String>builder()
+                .variationId(1).hashAttribute("id").hashValue("user-1").key("v1").build();
+
+        // When
+        experimentEvaluator.fireRemoteEvaluationTracks(
+                Collections.singletonList(new TrackData<>(experiment(), result)), context);
+
+        // Then the existing entry is not evicted
+        assertTrue(tracker.isExperimentTracked("other-user-exposure"));
+    }
+
+    @Test
     @DisplayName("Verify: an executor that rejects the event task is swallowed and evaluation still returns")
     void rejectingExecutorIsSwallowed() {
         // Given an executor that always rejects
@@ -420,6 +476,29 @@ class EventLoggerEvaluationTest {
                 })
                 .eventLogger((name, properties, user) -> loggedEvents.add(name))
                 .build();
+    }
+
+    private static Options throwingFeatureUsageOptions(List<String> loggedEvents) {
+        return Options.builder()
+                .enabled(true)
+                .allowUrlOverrides(false)
+                .featureUsageCallbackWithUser(new FeatureUsageCallbackWithUser() {
+                    @Override
+                    public <T> void onFeatureUsage(String featureKey, FeatureResult<T> result, UserContext user) {
+                        throw new IllegalStateException("usage tracking down");
+                    }
+                })
+                .eventLogger((name, properties, user) -> loggedEvents.add(name))
+                .build();
+    }
+
+    private static PluginRegistry countingFeaturePlugins(AtomicInteger pluginCalls) {
+        return new PluginRegistry(Collections.<GrowthBookPlugin>singletonList(new GrowthBookPlugin() {
+            @Override
+            public <V> void onFeatureEvaluated(String featureKey, FeatureResult<V> result) {
+                pluginCalls.incrementAndGet();
+            }
+        }));
     }
 
     private static PluginRegistry countingPlugins(AtomicInteger pluginCalls) {

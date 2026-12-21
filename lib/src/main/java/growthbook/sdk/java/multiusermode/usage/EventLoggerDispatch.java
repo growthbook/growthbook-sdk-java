@@ -89,14 +89,6 @@ public final class EventLoggerDispatch {
     }
 
     /**
-     * Fires the exposure sinks for a previously buffered deferred call. The wildcard is captured
-     * into a single type variable so the experiment and its result share one value type.
-     */
-    public static <T> void fireExperimentViewed(Options options, DeferredTrackingCall<T> call) {
-        fireExperimentViewed(options, call.getExperiment(), call.getResult(), call.getUserContext());
-    }
-
-    /**
      * Fires the exposure sinks for a buffered deferred call, including the registered plugins. Used by
      * the deferred-flush path so plugins receive the same {@code Experiment Viewed} events as the
      * immediate path; the plugin registry is guarded internally.
