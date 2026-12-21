@@ -1,0 +1,95 @@
+# Publishes every module to Maven Central as io.growthbook.sdk:*. release-please.yml calls this
+# after it creates a release; run it manually with a release tag to retry a failed publish.
+name: Publish to Maven Central
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Release tag to publish, such as 0.13.1. Defaults to the branch the run starts from.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish to Maven Central
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Empty, the default, for release runs
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Maven Central releases are permanent and its release repository rejects snapshots.
+      - name: Refuse snapshot versions
+        id: version
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          echo "Version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$version" in
+            *-SNAPSHOT) echo "::error::$version is a snapshot; publish from a release tag"; exit 1 ;;
+          esac
+
+      # The modules go up as one bundle through the Portal Publisher API, so a run only ever
+      # touches its own deployment. publishingType=AUTOMATIC releases to Maven Central once
+      # Sonatype's validation passes. https://central.sonatype.org/publish/publish-portal-api/
+      - name: Build, sign and publish to Maven Central
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PRIVATE_PASSWORD: ${{ secrets.GPG_PRIVATE_PASSWORD }}
+          GB_SONATYPE_USERNAME: ${{ secrets.GB_SONATYPE_USERNAME }}
+          GB_SONATYPE_PASSWORD: ${{ secrets.GB_SONATYPE_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./gradlew -PmavenCentral publishAllPublicationsToMavenCentralBundleRepository
+
+          # maven-metadata.xml lists a repository's versions; Central maintains its own.
+          (cd build/maven-central-bundle && zip -qr ../maven-central-bundle.zip . -x '*/maven-metadata.xml*')
+
+          api=https://central.sonatype.com/api/v1/publisher
+          token=$(printf '%s:%s' "$GB_SONATYPE_USERNAME" "$GB_SONATYPE_PASSWORD" | base64 | tr -d '\n')
+          echo "::add-mask::$token"
+
+          status=$(curl -sS -o deployment-id.txt -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" \
+            --form bundle=@build/maven-central-bundle.zip \
+            "$api/upload?name=growthbook-sdk-java-$VERSION&publishingType=AUTOMATIC")
+          echo "Upload: HTTP $status"
+          if [ "$status" != "201" ]; then
+            cat deployment-id.txt
+            exit 1
+          fi
+          id=$(cat deployment-id.txt)
+          echo "Deployment: $id"
+
+          # Validation takes a few minutes; the sync to Maven Central after it can take longer.
+          state=UNKNOWN
+          for attempt in $(seq 1 90); do
+            sleep 20
+            curl -sS -o deployment.json -X POST -H "Authorization: Bearer $token" "$api/status?id=$id" || continue
+            state=$(jq -r '.deploymentState // "UNKNOWN"' deployment.json 2>/dev/null || echo UNKNOWN)
+            echo "Attempt $attempt: $state"
+            case "$state" in
+              PUBLISHED) exit 0 ;;
+              FAILED) jq . deployment.json; exit 1 ;;
+            esac
+          done
+
+          # PUBLISHING means validation passed and the release is on its way, so a retry can't help.
+          if [ "$state" = "PUBLISHING" ]; then
+            echo "::warning::Still syncing to Maven Central after 30 minutes; check https://central.sonatype.com/publishing/deployments"
+            exit 0
+          fi
+          echo "::error::Deployment $id is still $state after 30 minutes; check https://central.sonatype.com/publishing/deployments before retrying"
+          exit 1
