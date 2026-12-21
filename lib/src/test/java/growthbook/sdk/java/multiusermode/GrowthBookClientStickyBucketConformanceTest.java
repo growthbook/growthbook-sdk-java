@@ -211,6 +211,9 @@ class GrowthBookClientStickyBucketConformanceTest {
         when(builder.cacheManager(any())).thenReturn(builder);
         when(builder.backgroundFetchInterval(any())).thenReturn(builder);
         when(builder.retryPolicy(any())).thenReturn(builder);
+        when(builder.apiHostRequestHeaders(any())).thenReturn(builder);
+        when(builder.streamingHost(any())).thenReturn(builder);
+        when(builder.streamingHostRequestHeaders(any())).thenReturn(builder);
         when(builder.build()).thenReturn(repository);
         return builder;
     }
