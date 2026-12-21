@@ -40,6 +40,7 @@ import growthbook.sdk.java.multiusermode.usage.FeatureUsageCallbackAdapter;
 import growthbook.sdk.java.multiusermode.usage.TrackingCallbackAdapter;
 import growthbook.sdk.java.plugin.PluginRegistry;
 import growthbook.sdk.java.stickyBucketing.InMemoryStickyBucketServiceImpl;
+import growthbook.sdk.java.stickyBucketing.StickyBucketDocWriter;
 import growthbook.sdk.java.stickyBucketing.StickyBucketService;
 
 /**
@@ -70,6 +71,8 @@ public class GrowthBook implements IGrowthBook {
     @Getter @Setter private JsonObject attributeOverrides;
 
     public EvaluationContext evaluationContext = null;
+    /** True while the last sticky bucket load failed; assignments made meanwhile are not saved. */
+    private boolean stickyBucketReadFailed;
     private final Map<String, AssignedExperiment> assigned;
     private final PluginRegistry pluginRegistry;
     private RemoteEvalService remoteEvalService;
@@ -264,9 +267,26 @@ public class GrowthBook implements IGrowthBook {
         }
     }
 
+    /**
+     * The evaluation context for the next evaluation. With local evaluation it carries the
+     * features and saved groups the {@link GBContext} holds now, so a later
+     * {@link GBContext#setFeaturesJson(String)}, {@link GBContext#setFeatures(Map)} or
+     * {@link GBContext#setSavedGroups(JsonObject)} is seen. With remote evaluation they come from the
+     * last remote response instead.
+     */
     private EvaluationContext getEvaluationContext() {
+        GlobalContext global = this.evaluationContext.getGlobal();
+        if (!this.context.isRemoteEvalEnabled() && global != null) {
+            if (global.getFeatures() != this.context.getFeatures()) {
+                global.setFeatures(this.context.getFeatures());
+                global.setDerivedStickyIdentifierAttributes(null);
+            }
+            global.setSavedGroups(this.context.getSavedGroups());
+        }
         // Reset the stackContext for every evaluation.
         this.evaluationContext.setStack(new EvaluationContext.StackContext());
+        this.evaluationContext.setStickyBucketDocWriter(
+                this.stickyBucketReadFailed ? StickyBucketDocWriter.DISCARDING : null);
         return this.evaluationContext;
     }
 
@@ -776,8 +796,11 @@ public class GrowthBook implements IGrowthBook {
     }
 
     private void refreshStickyBucketService(@Nullable String featuresDataModel) {
+        // The flag changes only when a load ran: a refresh that throws before reaching the store
+        // must not re-enable saving after an earlier failed load.
         if (context.getStickyBucketService() != null) {
-            GrowthBookUtils.refreshStickyBuckets(context, featuresDataModel, attributeOverrides);
+            this.stickyBucketReadFailed =
+                    !GrowthBookUtils.loadStickyBuckets(context, featuresDataModel, attributeOverrides);
             // Sync updated docs into the evaluation context so the next evalFeature call sees them.
             if (evaluationContext != null && evaluationContext.getUser() != null) {
                 evaluationContext.getUser().setStickyBucketAssignmentDocs(context.getStickyBucketAssignmentDocs());

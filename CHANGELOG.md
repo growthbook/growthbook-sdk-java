@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.13.2](https://github.com/growthbook/growthbook-sdk-java/compare/0.13.1...0.13.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* evaluate features updated on the GBContext after GrowthBook is built ([#310](https://github.com/growthbook/growthbook-sdk-java/issues/310)) ([368b074](https://github.com/growthbook/growthbook-sdk-java/commit/368b07440797e1cd8e4836368603dae84aa9b0ba))
+* read an inline experiment's sticky bucket document when the context was prefetched ([#300](https://github.com/growthbook/growthbook-sdk-java/issues/300)) ([2445873](https://github.com/growthbook/growthbook-sdk-java/commit/24458734d5cf79393bb9644bd38ae5b8a78fe3b3))
+
+## [0.13.1](https://github.com/growthbook/growthbook-sdk-java/compare/0.13.0...0.13.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* stop logging a normal sse stream close as a failed reconnect ([#304](https://github.com/growthbook/growthbook-sdk-java/issues/304)) ([be5bdbf](https://github.com/growthbook/growthbook-sdk-java/commit/be5bdbf9f0550bb86e5f5329e52d4e366fa5c8b3))
+
+## [0.13.0](https://github.com/growthbook/growthbook-sdk-java/compare/0.12.0...0.13.0) (2026-11-21)
+
+### Features
+
+* async sticky bucket service with non-blocking reads and fire-and-forget writes ([#235](https://github.com/growthbook/growthbook-sdk-java/issues/235)) ([6f38864](https://github.com/growthbook/growthbook-sdk-java/commit/6f38864706885ca450fe5d4896874112f7f71489))
+* CompletableFuture evaluation API and initializeAsync for the multi-user client ([#236](https://github.com/growthbook/growthbook-sdk-java/issues/236)) ([fa8d09a](https://github.com/growthbook/growthbook-sdk-java/commit/fa8d09ac1483a6dcb4d42acda3dcaa2d00f49967))
+* add a non-blocking Lettuce sticky bucket service ([#293](https://github.com/growthbook/growthbook-sdk-java/issues/293))
+
+
+### Bug Fixes
+
+* retry failed exposure callbacks and dedupe exposures client-wide ([#292](https://github.com/growthbook/growthbook-sdk-java/issues/292)) ([434b38a](https://github.com/growthbook/growthbook-sdk-java/commit/434b38a3ef0e28bc900bb33c9b7d166df08f35f9))
+
+## [0.12.0](https://github.com/growthbook/growthbook-sdk-java/compare/0.11.3...0.12.0) (2026-10-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* Targeting conditions are strict about types: values are no longer converted between types, negated operators always give the opposite result of their positive form, booleans are not ordered, and version operators need two strings or two numbers. Conditions that use an operator or saved group type the SDK does not support always fail, even under $not or $nor. Only strings and numbers can be hash attributes; other values (booleans, arrays, objects, 0 and "") count as missing. Percentage rollouts no longer include one extra hash bucket. Hashing uses UTF-16 code units, like the JavaScript SDK, which changes bucketing only for ids and experiment or feature keys that contain non-ASCII characters (such as é, CJK or emoji); ASCII ids and keys are unaffected. Bucketing uses double precision, so a user whose hash lands on or next to a range end can change variation, matching the other SDKs. StringUtils.paddedVersionString now pads with spaces, like the JavaScript SDK.
+
+### Features
+
+* add PayloadReducer.reducePayload and PayloadReducer.pruneCondition to shrink a payload to what one user needs ([531a42a](https://github.com/growthbook/growthbook-sdk-java/commit/531a42a768c5c706d78083c4b5dadc94c8fee89a))
+* Add Redis cache adapter ([#222](https://github.com/growthbook/growthbook-sdk-java/issues/222)) ([05cc5bc](https://github.com/growthbook/growthbook-sdk-java/commit/05cc5bc312ab03acf2b4dbe9c1637380efd3440b))
+* align with spec 0.12.0 (strict types, condition edge cases, bucketing, payload reduction) ([#284](https://github.com/growthbook/growthbook-sdk-java/issues/284)) ([531a42a](https://github.com/growthbook/growthbook-sdk-java/commit/531a42a768c5c706d78083c4b5dadc94c8fee89a))
+* Redis-backed StickyBucketService (Jedis & Lettuce) ([#264](https://github.com/growthbook/growthbook-sdk-java/issues/264)) ([823a540](https://github.com/growthbook/growthbook-sdk-java/commit/823a540a71998bbc8a4ce5eb4effe0f8410a67a3))
+
 ## [0.11.3](https://github.com/growthbook/growthbook-sdk-java/compare/0.11.2...0.11.3) (2026-10-20)
 
 

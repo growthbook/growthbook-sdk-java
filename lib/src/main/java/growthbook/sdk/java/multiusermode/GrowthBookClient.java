@@ -1,22 +1,30 @@
 package growthbook.sdk.java.multiusermode;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import growthbook.sdk.java.callback.ExperimentRunCallback;
 import growthbook.sdk.java.diagnostics.model.Diagnostics;
 import growthbook.sdk.java.diagnostics.provider.DiagnosticsProvider;
 import growthbook.sdk.java.diagnostics.provider.GrowthBookClientDiagnosticsProvider;
 import growthbook.sdk.java.evaluators.ExperimentEvaluator;
 import growthbook.sdk.java.evaluators.FeatureEvaluator;
+import growthbook.sdk.java.evaluators.PayloadReducer;
 import growthbook.sdk.java.exception.FeatureFetchException;
 import growthbook.sdk.java.exception.InvalidOptionsException;
 import growthbook.sdk.java.listener.FeatureRefreshListener;
 import growthbook.sdk.java.listener.FeatureRefreshSubscription;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
+import growthbook.sdk.java.model.Feature;
 import growthbook.sdk.java.model.FeatureKey;
 import growthbook.sdk.java.model.FeatureRefreshEvent;
 import growthbook.sdk.java.model.FeatureResult;
+import growthbook.sdk.java.model.FeatureRule;
+import growthbook.sdk.java.model.ReducePayloadOptions;
 import growthbook.sdk.java.model.RequestBodyForRemoteEval;
+import growthbook.sdk.java.model.StickyAssignmentsDocument;
 import growthbook.sdk.java.multiusermode.configurations.EvaluationContext;
+import growthbook.sdk.java.multiusermode.configurations.GlobalContext;
 import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.multiusermode.configurations.OptionsValidator;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
@@ -26,18 +34,42 @@ import growthbook.sdk.java.multiusermode.internal.FeatureRepositoryProvider;
 import growthbook.sdk.java.multiusermode.internal.GlobalContextManager;
 import growthbook.sdk.java.multiusermode.internal.ManagedListenerExecutor;
 import growthbook.sdk.java.multiusermode.internal.RemoteEvalCoordinator;
+import growthbook.sdk.java.multiusermode.internal.StickyAttributeValues;
 import growthbook.sdk.java.plugin.PluginRegistry;
+import growthbook.sdk.java.repository.FeatureSnapshot;
 import growthbook.sdk.java.repository.GBFeaturesRepository;
 import growthbook.sdk.java.repository.RefreshMode;
+import growthbook.sdk.java.stickyBucketing.AsyncStickyBucketService;
+import growthbook.sdk.java.stickyBucketing.StickyBucketDocWriter;
+import growthbook.sdk.java.stickyBucketing.SyncOffloadStickyBucketAdapter;
 import growthbook.sdk.java.util.GrowthBookJsonUtils;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * Multi-user GrowthBook SDK facade.
@@ -64,6 +96,26 @@ public class GrowthBookClient {
     private final AtomicLong lastInitializationErrorAtMillis = new AtomicLong(0);
     private final AtomicBoolean clientShutdown = new AtomicBoolean(false);
 
+    /** Owns all sticky bucket I/O; null when no sticky bucket service is configured. */
+    @Nullable
+    private final StickyBucketManager stickyBucketManager;
+    /** The pool this client created for itself (and must shut down); null when the caller supplied one. */
+    @Nullable
+    private final ExecutorService ownedAsyncExecutor;
+    /** Resolved offload executor for async APIs; the owned pool unless the caller supplied one. */
+    private final Executor asyncExecutor;
+
+    /**
+     * Futures returned by the asynchronous methods that are still pending, each with what
+     * {@link #shutdown()} completes it with, so no caller is left waiting on a discarded task.
+     */
+    private final Map<CompletableFuture<?>, Runnable> pendingAsync = new ConcurrentHashMap<>();
+
+    private static final AtomicLong ASYNC_THREAD_COUNTER = new AtomicLong();
+
+    /** Exposure dedup shared across all of this client's evaluations; sized for multi-user traffic. */
+    private final ExperimentTracker exposureTracker = new ExperimentTracker(10_000);
+
     /**
      * Creates a client with default options.
      */
@@ -77,6 +129,17 @@ public class GrowthBookClient {
      * @param opts client options; null falls back to default options
      */
     public GrowthBookClient(Options opts) {
+        this(opts, null);
+    }
+
+    /**
+     * Test seam.
+     *
+     * @param stickyTimeoutScheduler replaces the timer thread behind
+     *                               {@link Options#getStickyBucketTimeout()}, so a test decides when
+     *                               a sticky bucket store call times out; null for the timer thread
+     */
+    GrowthBookClient(Options opts, @Nullable ScheduledExecutorService stickyTimeoutScheduler) {
         this.options = opts == null ? Options.builder().build() : opts;
 
         this.featureEvaluator = new FeatureEvaluator();
@@ -93,8 +156,60 @@ public class GrowthBookClient {
         );
         this.diagnosticsProvider = new GrowthBookClientDiagnosticsProvider(this.options, clientStateView());
 
+        Executor configuredExecutor = this.options.getAsyncExecutor();
+        if (configuredExecutor == null) {
+            this.ownedAsyncExecutor = newOwnedAsyncExecutor();
+            this.asyncExecutor = this.ownedAsyncExecutor;
+        } else {
+            this.ownedAsyncExecutor = null;
+            this.asyncExecutor = configuredExecutor;
+        }
+
+        if (this.options.isStickyBucketingConfigured()) {
+            AsyncStickyBucketService asyncService = this.options.getAsyncStickyBucketService();
+            AsyncStickyBucketService callerThreadService = asyncService;
+            if (asyncService == null) {
+                // A blocking store can only be made non-blocking by spending a thread on it. The
+                // synchronous evaluation API already has one (the caller's), so only the
+                // asynchronous entry points go through the executor.
+                asyncService = new SyncOffloadStickyBucketAdapter(
+                        this.options.getStickyBucketService(), this.asyncExecutor);
+                callerThreadService = new CallerThreadStickyBucketAdapter(this.options.getStickyBucketService());
+            }
+            this.stickyBucketManager = new StickyBucketManager(
+                    asyncService,
+                    callerThreadService,
+                    this.options.getStickyBucketCacheTtlSeconds(),
+                    this.options.getStickyBucketCacheSize(),
+                    this.options.getStickyBucketTimeout().toMillis(),
+                    stickyTimeoutScheduler);
+        } else {
+            this.stickyBucketManager = null;
+        }
+
         this.pluginRegistry = new PluginRegistry(this.options.getPlugins());
         this.pluginRegistry.initAll();
+    }
+
+    /**
+     * Bounded daemon pool for the asynchronous entry points' blocking I/O offload — sized for I/O,
+     * not CPU. Fixed core==max with idle timeout so a quiet client holds zero threads. Default
+     * AbortPolicy: a saturated pool rejects the task instead of running blocking store I/O on the
+     * thread that asked not to be blocked. The synchronous evaluation API never uses this pool.
+     */
+    private static ExecutorService newOwnedAsyncExecutor() {
+        int threads = Math.max(8, 2 * Runtime.getRuntime().availableProcessors());
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                threads, threads,
+                60L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(1024),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "growthbook-async-" + ASYNC_THREAD_COUNTER.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
     }
 
     private GrowthBookClientDiagnosticsProvider.ClientState clientStateView() {
@@ -190,6 +305,75 @@ public class GrowthBookClient {
             log.error("Failed to initialize growthbook instance", e);
             return false;
         }
+    }
+
+    /**
+     * Async twin of {@link #initialize()}: loads features without blocking the caller. It runs
+     * {@link #initialize()} on the client's executor and holds one of its threads for the fetch.
+     * The returned future never completes exceptionally: it completes with {@code false} on invalid
+     * options, a failed fetch, an executor that rejects the task, or a {@link #shutdown()} that
+     * comes first.
+     *
+     * @return a future completing with whether the client is ready for evaluation
+     */
+    public CompletableFuture<Boolean> initializeAsync() {
+        // A task still queued when shutdown() runs must not start a repository on a closed client.
+        Supplier<Boolean> initializeUnlessShutDown = () -> !clientShutdown.get() && initialize();
+        CompletableFuture<Boolean> future = supplyOnExecutor(initializeUnlessShutDown).exceptionally(error -> {
+            log.error("Failed to initialize growthbook instance", error);
+            return false;
+        });
+        return completeOnShutdown(future, () -> future.complete(false));
+    }
+
+    /**
+     * {@code supplyAsync} on the client's executor that reports an executor which will not take the
+     * task (typically a {@link RejectedExecutionException}) through the returned future instead of
+     * throwing, so an asynchronous method never fails on the calling thread.
+     */
+    private <T> CompletableFuture<T> supplyOnExecutor(Supplier<T> supplier) {
+        try {
+            return CompletableFuture.supplyAsync(supplier, this.asyncExecutor);
+        } catch (RuntimeException e) {
+            return failedFuture(e);
+        }
+    }
+
+    private static <T> CompletableFuture<T> failedFuture(Throwable error) {
+        CompletableFuture<T> failed = new CompletableFuture<>();
+        failed.completeExceptionally(error);
+        return failed;
+    }
+
+    /**
+     * Registers a pending future with what {@link #shutdown()} must complete it with. A future
+     * registered after shutdown has already swept is completed here, so the race between the two
+     * cannot leave it pending.
+     */
+    private <T> CompletableFuture<T> completeOnShutdown(CompletableFuture<T> future, Runnable onShutdown) {
+        if (future.isDone()) {
+            return future;
+        }
+        pendingAsync.put(future, onShutdown);
+        future.whenComplete((result, error) -> pendingAsync.remove(future));
+        if (clientShutdown.get()) {
+            onShutdown.run();
+        }
+        return future;
+    }
+
+    /** Test seam: how many async futures are registered for {@link #shutdown()} right now. */
+    int pendingAsyncCount() {
+        return pendingAsync.size();
+    }
+
+    /** An async evaluation that {@link #shutdown()} completes exceptionally if it is still pending. */
+    private <T> CompletableFuture<T> trackAsyncEvaluation(CompletableFuture<T> future) {
+        return completeOnShutdown(future, () -> future.completeExceptionally(shutDownError()));
+    }
+
+    private static IllegalStateException shutDownError() {
+        return new IllegalStateException("GrowthBookClient has been shut down");
     }
 
     private void recordInitializationFailure(Throwable error) {
@@ -526,11 +710,218 @@ public class GrowthBookClient {
      */
     public <T> ExperimentResult<T> run(Experiment<T> experiment, UserContext userContext) {
         ExperimentResult<T> result = experimentEvaluator
-                .evaluateExperiment(experiment, getEvalContext(userContext), null);
+                .evaluateExperiment(experiment, getEvalContext(userContext, inlineIdentifierAttributes(experiment)), null);
 
         experimentSubscriptions.publishIfChanged(experiment, result);
 
         return result;
+    }
+
+    /**
+     * Async twin of {@link #evalFeature(String, Class, UserContext)}: evaluates without blocking the
+     * caller on sticky bucket or remote-eval I/O. With no sticky bucket service configured and local
+     * evaluation, the returned future is already complete.
+     *
+     * <p>These rules apply to every {@code ...Async} evaluation method:
+     * <ul>
+     *   <li>Evaluation, tracking callbacks and the caller's continuations run on the client's
+     *       executor or on the calling thread, not on the sticky bucket store's completion thread.
+     *       The one exception: when the executor rejects the continuation, no other thread is left,
+     *       so the future fails on the thread that completed the read.</li>
+     *   <li>A sticky bucket read that fails or times out does not fail the future: the evaluation
+     *       continues with normal bucketing and saves nothing.</li>
+     *   <li>The future completes exceptionally when the executor rejects the work, when building
+     *       the evaluation fails, or when {@link #shutdown()} runs before the evaluation does: an
+     *       evaluation still waiting on its store read is failed, not bucketed without it. Nothing is
+     *       thrown on the calling thread: a null {@code FeatureKey} fails the future too.</li>
+     *   <li>The user context and its attributes must not be modified until the future completes.</li>
+     *   <li>Only an {@link AsyncStickyBucketService} keeps the wait free of threads. A blocking
+     *       {@code StickyBucketService} holds one executor thread per store call, and remote
+     *       evaluation holds one per evaluation. The continuation runs on the same executor, so while
+     *       every one of its threads is waiting on a blocking store,
+     *       {@link Options#getStickyBucketTimeout()} cannot release an evaluation until one is free.</li>
+     * </ul>
+     *
+     * @param key            feature key
+     * @param valueTypeClass expected value class
+     * @param userContext    user context
+     * @param <ValueType>    feature value type
+     * @return a future completing with the feature result
+     */
+    public <ValueType> CompletableFuture<FeatureResult<ValueType>> evalFeatureAsync(String key,
+                                                                                    Class<ValueType> valueTypeClass,
+                                                                                    UserContext userContext) {
+        return trackAsyncEvaluation(getEvalContextAsync(userContext)
+                .thenApply(evalContext -> featureEvaluator.evaluateFeature(key, evalContext, valueTypeClass)));
+    }
+
+    /**
+     * Async twin of {@link #isOn(String, UserContext)}.
+     *
+     * @param featureKey  feature key
+     * @param userContext user context
+     * @return a future completing with whether the feature is on
+     */
+    public CompletableFuture<Boolean> isOnAsync(String featureKey, UserContext userContext) {
+        return trackAsyncEvaluation(getEvalContextAsync(userContext)
+                .thenApply(evalContext -> featureEvaluator.evaluateFeature(featureKey, evalContext, Object.class).isOn()));
+    }
+
+    /**
+     * Async twin of {@link #isOff(String, UserContext)}.
+     *
+     * @param featureKey  feature key
+     * @param userContext user context
+     * @return a future completing with whether the feature is off
+     */
+    public CompletableFuture<Boolean> isOffAsync(String featureKey, UserContext userContext) {
+        return trackAsyncEvaluation(getEvalContextAsync(userContext)
+                .thenApply(evalContext -> featureEvaluator.evaluateFeature(featureKey, evalContext, Object.class).isOff()));
+    }
+
+    /**
+     * Async twin of {@link #getFeatureValue(String, Object, Class, UserContext)}: same deserialization
+     * and default-value semantics. Unlike the other async methods, the returned future never completes
+     * exceptionally: a rejecting executor or a {@link #shutdown()} that comes first gives the default.
+     *
+     * @param featureKey              feature key
+     * @param defaultValue            value when the feature is missing or evaluation fails
+     * @param gsonDeserializableClass expected value class
+     * @param userContext             user context
+     * @param <ValueType>             feature value type
+     * @return a future completing with the deserialized value or the default
+     */
+    public <ValueType> CompletableFuture<ValueType> getFeatureValueAsync(String featureKey,
+                                                                         ValueType defaultValue,
+                                                                         Class<ValueType> gsonDeserializableClass,
+                                                                         UserContext userContext) {
+        // One stage, so cancelling the returned future skips the evaluation like the other async methods.
+        CompletableFuture<ValueType> future = getEvalContextAsync(userContext).handle((evalContext, error) -> {
+            if (error != null) {
+                log.warn("Async feature value evaluation failed for {}; returning default", featureKey, error);
+                return defaultValue;
+            }
+            try {
+                Object evaluatedValue = featureEvaluator
+                        .evaluateFeature(featureKey, evalContext, gsonDeserializableClass).getValue();
+                if (evaluatedValue == null) {
+                    return defaultValue;
+                }
+                String stringValue = GrowthBookJsonUtils.getInstance().gson.toJson(evaluatedValue);
+                return GrowthBookJsonUtils.getInstance().gson.fromJson(stringValue, gsonDeserializableClass);
+            } catch (Exception e) {
+                log.error(e.getMessage(), e);
+                return defaultValue;
+            }
+        });
+        return completeOnShutdown(future, () -> future.complete(defaultValue));
+    }
+
+    /**
+     * Async twin of {@link #getFeature(FeatureKey, UserContext)}.
+     *
+     * @param featureKey  typed feature key
+     * @param userContext user context
+     * @param <T>         feature value type carried by the key
+     * @return a future completing with the feature result; it fails with a
+     *         {@code NullPointerException} when {@code featureKey} is null
+     */
+    public <T> CompletableFuture<FeatureResult<T>> getFeatureAsync(FeatureKey<T> featureKey, UserContext userContext) {
+        if (featureKey == null) {
+            return failedFuture(new NullPointerException("featureKey"));
+        }
+        return evalFeatureAsync(featureKey.getKey(), featureKey.getValueType(), userContext);
+    }
+
+    /**
+     * Async twin of {@link #getFeatureValue(FeatureKey, Object, UserContext)}.
+     *
+     * @param featureKey   typed feature key
+     * @param defaultValue value when the feature is missing or evaluation fails
+     * @param userContext  user context
+     * @param <T>          feature value type carried by the key
+     * @return a future completing with the deserialized value or the default; it fails with a
+     *         {@code NullPointerException} when {@code featureKey} is null
+     */
+    public <T> CompletableFuture<T> getFeatureValueAsync(FeatureKey<T> featureKey,
+                                                         T defaultValue,
+                                                         UserContext userContext) {
+        if (featureKey == null) {
+            return failedFuture(new NullPointerException("featureKey"));
+        }
+        return getFeatureValueAsync(featureKey.getKey(), defaultValue, featureKey.getValueType(), userContext);
+    }
+
+    /**
+     * Async twin of {@link #run(Experiment, UserContext)}: evaluates the inline experiment and
+     * notifies experiment subscribers when assignment changes, without blocking on sticky bucket I/O.
+     *
+     * @param experiment  inline experiment
+     * @param userContext user context
+     * @param <ValueType> variation value type
+     * @return a future completing with the experiment result
+     */
+    public <ValueType> CompletableFuture<ExperimentResult<ValueType>> runAsync(Experiment<ValueType> experiment,
+                                                                               UserContext userContext) {
+        return trackAsyncEvaluation(getEvalContextAsync(userContext, inlineIdentifierAttributes(experiment))
+                .thenApply(evalContext -> {
+                    ExperimentResult<ValueType> result =
+                            experimentEvaluator.evaluateExperiment(experiment, evalContext, null);
+                    experimentSubscriptions.publishIfChanged(experiment, result);
+                    return result;
+                }));
+    }
+
+    /**
+     * Shrinks the current features payload for one user, e.g. to bootstrap a client SDK during
+     * server-side rendering. The result evaluates the same as the full payload for anyone who
+     * agrees with the known attributes: this client's global attributes overlaid by the user's.
+     *
+     * <p>The payload is the one held by this client's feature repository: its features and saved
+     * groups. The repository doesn't keep auto experiments or contextual bandits, so the result's
+     * {@code experiments} list is empty. To reduce a whole payload, use
+     * {@link PayloadReducer#reducePayload}. Safe for concurrent use.
+     *
+     * @param userContext the attributes known for the user; {@code null} for none
+     * @param options     filters and prerequisite handling; {@code null} for defaults
+     * @return a new payload JSON object with {@code features}, {@code experiments} and {@code savedGroups}
+     */
+    public JsonObject reducePayload(@Nullable UserContext userContext, @Nullable ReducePayloadOptions options) {
+        JsonObject attributes = new JsonObject();
+        JsonObject globalAttributes = this.options.getGlobalAttributes();
+        if (globalAttributes != null) {
+            for (Map.Entry<String, JsonElement> entry : globalAttributes.entrySet()) {
+                attributes.add(entry.getKey(), entry.getValue());
+            }
+        }
+        if (userContext != null && userContext.getAttributes() != null) {
+            for (Map.Entry<String, JsonElement> entry : userContext.getAttributes().entrySet()) {
+                attributes.add(entry.getKey(), entry.getValue());
+            }
+        }
+
+        JsonObject payload = new JsonObject();
+        GBFeaturesRepository repository = currentRepository();
+        if (repository != null) {
+            FeatureSnapshot snapshot = repository.getFeatureSnapshot();
+            JsonElement features = GrowthBookJsonUtils.getInstance().gson.fromJson(snapshot.getFeaturesJson(), JsonElement.class);
+            if (features != null && features.isJsonObject()) {
+                payload.add("features", features);
+            }
+            payload.add("savedGroups", snapshot.getParsedSavedGroups());
+        }
+        return PayloadReducer.reducePayload(payload, attributes, options);
+    }
+
+    /**
+     * Shrinks the current features payload for one user with the default options.
+     *
+     * @param userContext the attributes known for the user; {@code null} for none
+     * @return a new payload JSON object
+     * @see #reducePayload(UserContext, ReducePayloadOptions)
+     */
+    public JsonObject reducePayload(@Nullable UserContext userContext) {
+        return reducePayload(userContext, null);
     }
 
     /**
@@ -586,6 +977,29 @@ public class GrowthBookClient {
      */
     public synchronized void shutdown() {
         this.clientShutdown.set(true);
+        // Drain sticky bucket saves while the offload executor is still alive — shutting it down
+        // first would discard trailing saves and leave the flush waiting on futures nobody completes.
+        if (this.stickyBucketManager != null) {
+            this.stickyBucketManager.startDraining();
+            this.stickyBucketManager.close(5_000);
+        }
+        if (this.ownedAsyncExecutor != null) {
+            this.ownedAsyncExecutor.shutdown();
+            try {
+                if (!this.ownedAsyncExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
+                    this.ownedAsyncExecutor.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                this.ownedAsyncExecutor.shutdownNow();
+            }
+        }
+        // Resolve every async operation that is still pending, so a caller is never left waiting on a
+        // task shutdownNow() discarded. A continuation that runs later finds its future complete and
+        // skips the evaluation.
+        for (Runnable onShutdown : new ArrayList<>(pendingAsync.values())) {
+            onShutdown.run();
+        }
         featureRepositoryProvider.shutdown();
         this.remoteEvalCoordinator.shutdown();
         listenerExecutor.shutdown();
@@ -615,16 +1029,339 @@ public class GrowthBookClient {
     }
 
     private EvaluationContext getEvalContext(UserContext userContext) {
+        return getEvalContext(userContext, Collections.<String>emptySet());
+    }
+
+    private EvaluationContext getEvalContext(UserContext userContext, Set<String> inlineIdentifierAttributes) {
         UserContext safeUserContext = userContext == null ? UserContext.builder().build() : userContext;
-        if (this.options.isRemoteEvalEnabled()) {
-            return withPluginRegistry(this.remoteEvalCoordinator.createEvaluationContext(safeUserContext));
+        // Capture ONE feature snapshot for both identifier derivation and evaluation, so a refresh
+        // landing mid-read cannot pair new rules with documents fetched for the old identifiers.
+        GlobalContext snapshot = this.globalContextManager.getCurrentGlobalContext();
+        boolean stickyReadFailed = false;
+        Map<String, String> identifiers =
+                stickyIdentifiersToRead(safeUserContext, snapshot, inlineIdentifierAttributes);
+        if (identifiers != null) {
+            // Scoped read: fetch the user's sticky docs through the manager (coalesced, cached,
+            // overlaid with this process's own writes) and populate the context so the managers' own
+            // synchronous preload skips. A blocking service is read on this thread.
+            Map<String, StickyAssignmentsDocument> docs = fetchStickyDocsBlocking(identifiers);
+            stickyReadFailed = docs == null;
+            UserContext scoped = safeUserContext.withAttributes(safeUserContext.getAttributes());
+            scoped.setStickyBucketAssignmentDocs(withCarriedDocs(safeUserContext,
+                    stickyReadFailed ? this.stickyBucketManager.localAssignments(identifiers) : docs));
+            safeUserContext = scoped;
         }
-        return withPluginRegistry(this.globalContextManager.createEvaluationContext(safeUserContext));
+        return buildEvalContext(safeUserContext, snapshot, stickyWriter(stickyReadFailed, true));
+    }
+
+    private CompletableFuture<EvaluationContext> getEvalContextAsync(UserContext userContext) {
+        return getEvalContextAsync(userContext, Collections.<String>emptySet());
+    }
+
+    /**
+     * The evaluation context for an async evaluation. Every failure is reported through the returned
+     * future, including one that happens before there is anything to wait for.
+     */
+    private CompletableFuture<EvaluationContext> getEvalContextAsync(UserContext userContext,
+                                                                     Set<String> inlineIdentifierAttributes) {
+        try {
+            return startEvalContextAsync(userContext, inlineIdentifierAttributes);
+        } catch (RuntimeException e) {
+            return failedFuture(e);
+        }
+    }
+
+    private CompletableFuture<EvaluationContext> startEvalContextAsync(UserContext userContext,
+                                                                       Set<String> inlineIdentifierAttributes) {
+        if (clientShutdown.get()) {
+            throw shutDownError();
+        }
+        UserContext safeUserContext = userContext == null ? UserContext.builder().build() : userContext;
+        GlobalContext snapshot = this.globalContextManager.getCurrentGlobalContext();
+        if (this.options.isRemoteEvalEnabled()) {
+            // No sticky read here: options validation rejects remote evaluation combined with a
+            // sticky bucket service, so building the context fails before anything is evaluated.
+            return supplyOnExecutor(() -> buildEvalContext(safeUserContext, snapshot, stickyWriter(false, false)));
+        }
+        Map<String, String> identifiers =
+                stickyIdentifiersToRead(safeUserContext, snapshot, inlineIdentifierAttributes);
+        if (identifiers == null) {
+            return CompletableFuture.completedFuture(
+                    buildEvalContext(safeUserContext, snapshot, stickyWriter(false, false)));
+        }
+        UserContext scoped = safeUserContext.withAttributes(safeUserContext.getAttributes());
+        // handleAsync (not thenApplyAsync) so BOTH success and failure hop to the executor: a failing
+        // store must not run evaluation or caller continuations on its own completion thread, for
+        // example a Netty event loop during an outage.
+        return this.stickyBucketManager.fetchAssignments(identifiers)
+                .handleAsync((docs, error) -> {
+                    if (clientShutdown.get()) {
+                        // shutdown() cut this evaluation's wait short. Fail it: bucketing now would
+                        // serve a variation chosen without the user's stored assignment.
+                        throw shutDownError();
+                    }
+                    boolean stickyReadFailed = error != null;
+                    if (stickyReadFailed) {
+                        logFailedStickyRead(error instanceof CompletionException && error.getCause() != null
+                                ? error.getCause() : error);
+                    }
+                    scoped.setStickyBucketAssignmentDocs(withCarriedDocs(safeUserContext,
+                            stickyReadFailed ? this.stickyBucketManager.localAssignments(identifiers) : docs));
+                    return buildEvalContext(scoped, snapshot, stickyWriter(stickyReadFailed, false));
+                }, this.asyncExecutor);
+    }
+
+    /**
+     * The identifier attributes whose sticky bucket documents an evaluation has to read, or
+     * {@code null} when there is nothing to read.
+     *
+     * <p>A context that already carries documents was prefetched, or filled in by the caller. The
+     * only documents it can lack are those for an inline experiment's identifiers. A prefetched
+     * context records the identifiers it read. A caller-filled one is taken to cover the attributes
+     * the loaded features' experiments hash on and the configured ones. Evaluating without a
+     * missing document would bucket the user again and replace the stored assignment.
+     */
+    @Nullable
+    private Map<String, String> stickyIdentifiersToRead(UserContext userContext, GlobalContext snapshot,
+                                                        Set<String> inlineIdentifierAttributes) {
+        if (this.stickyBucketManager == null) {
+            return null;
+        }
+        Map<String, StickyAssignmentsDocument> carried = userContext.getStickyBucketAssignmentDocs();
+        if (carried == null) {
+            return stickyIdentifierAttributesFor(
+                    mergeGlobalAttributes(userContext.getAttributes()), snapshot, inlineIdentifierAttributes);
+        }
+        if (inlineIdentifierAttributes.isEmpty()) {
+            return null;
+        }
+        Map<String, String> identifiers = StickyAttributeValues.of(
+                mergeGlobalAttributes(userContext.getAttributes()), inlineIdentifierAttributes);
+        if (carried instanceof PrefetchedStickyDocs) {
+            identifiers.entrySet().removeAll(((PrefetchedStickyDocs) carried).identifiersRead.entrySet());
+        } else {
+            identifiers.keySet().removeAll(resolveStickyIdentifierAttributes(snapshot));
+        }
+        identifiers.entrySet().removeIf(
+                identifier -> carried.containsKey(identifier.getKey() + "||" + identifier.getValue()));
+        return identifiers.isEmpty() ? null : identifiers;
+    }
+
+    /**
+     * The documents of a prefetched context, with the identifiers (attribute name to value) the
+     * prefetch read. An identifier that was read and has no document needs no second read; one that
+     * was not read does, even if the features loaded since then hash on it.
+     */
+    private static final class PrefetchedStickyDocs extends ConcurrentHashMap<String, StickyAssignmentsDocument> {
+        private static final long serialVersionUID = 1L;
+
+        private final Map<String, String> identifiersRead;
+
+        PrefetchedStickyDocs(Map<String, StickyAssignmentsDocument> docs, Map<String, String> identifiersRead) {
+            super(docs);
+            this.identifiersRead = new HashMap<>(identifiersRead);
+        }
+    }
+
+    /** The documents just read, added to those the context already carried. */
+    private static Map<String, StickyAssignmentsDocument> withCarriedDocs(
+            UserContext userContext, Map<String, StickyAssignmentsDocument> read) {
+        Map<String, StickyAssignmentsDocument> carried = userContext.getStickyBucketAssignmentDocs();
+        if (carried == null) {
+            return read;
+        }
+        Map<String, StickyAssignmentsDocument> all = new HashMap<>(carried);
+        all.putAll(read);
+        return all;
+    }
+
+    private EvaluationContext buildEvalContext(UserContext safeUserContext, GlobalContext snapshot,
+                                               @Nullable StickyBucketDocWriter stickyWriter) {
+        EvaluationContext context = this.options.isRemoteEvalEnabled()
+                ? this.remoteEvalCoordinator.createEvaluationContext(safeUserContext)
+                : this.globalContextManager.createEvaluationContext(safeUserContext, snapshot);
+        if (stickyWriter != null) {
+            context.setStickyBucketDocWriter(stickyWriter);
+        }
+        return withPluginRegistry(context);
+    }
+
+    /**
+     * The sticky bucket document writer for one evaluation.
+     *
+     * @param stickyReadFailed whether the user's stored documents could not be read; the evaluation
+     *                         then buckets normally and its assignments are dropped, because saving
+     *                         them could replace the variation the store already holds
+     * @param callerMayBlock   true for the synchronous API, which writes a blocking service on the
+     *                         calling thread; false for the asynchronous API, which never blocks
+     * @return the writer, or {@code null} when sticky bucketing is not configured
+     */
+    @Nullable
+    private StickyBucketDocWriter stickyWriter(boolean stickyReadFailed, boolean callerMayBlock) {
+        if (this.stickyBucketManager == null) {
+            return null;
+        }
+        if (stickyReadFailed) {
+            return StickyBucketDocWriter.DISCARDING;
+        }
+        return callerMayBlock
+                ? this.stickyBucketManager::recordAndSaveOnCallerThread
+                : this.stickyBucketManager::recordAndSave;
+    }
+
+    private static void logFailedStickyRead(Throwable cause) {
+        log.warn("Sticky bucket service failed to load assignments; continuing with normal bucketing"
+                + " and not saving this evaluation's assignments.", cause);
+    }
+
+    /** The sticky identifier attributes an inline experiment reads, so its persisted assignment is loaded. */
+    private static Set<String> inlineIdentifierAttributes(@Nullable Experiment<?> experiment) {
+        if (experiment == null) {
+            return Collections.emptySet();
+        }
+        Set<String> identifiers = new HashSet<>();
+        identifiers.add(experiment.getHashAttribute() != null ? experiment.getHashAttribute() : "id");
+        if (experiment.getFallbackAttribute() != null) {
+            identifiers.add(experiment.getFallbackAttribute());
+        }
+        return identifiers;
+    }
+
+    /**
+     * Prefetch sticky bucket assignments for a user context, so later evaluations with the same
+     * context perform no sticky bucket I/O. The context's {@code stickyBucketAssignmentDocs} is
+     * populated and the same instance is returned. The populated map is concurrency-safe, so the
+     * returned context may be reused across concurrent evaluations.
+     *
+     * <p>The read covers the attributes the loaded features' experiments hash on, plus
+     * {@code Options.stickyBucketIdentifierAttributes}. An inline experiment later passed to
+     * {@code run} with this context that hashes on another attribute reads that attribute's
+     * document when it is evaluated. List the attribute in {@code stickyBucketIdentifierAttributes}
+     * to have the prefetch cover it.
+     *
+     * @param userContext the request-scoped user context to prefetch for
+     * @return a future completing with the same context, docs populated
+     */
+    public CompletableFuture<UserContext> prefetchStickyBuckets(UserContext userContext) {
+        UserContext context = userContext == null ? UserContext.builder().build() : userContext;
+        if (this.stickyBucketManager == null || context.getStickyBucketAssignmentDocs() != null) {
+            return CompletableFuture.completedFuture(context);
+        }
+        GlobalContext snapshot = this.globalContextManager.getCurrentGlobalContext();
+        Map<String, String> identifiers = stickyIdentifierAttributesFor(
+                mergeGlobalAttributes(context.getAttributes()), snapshot, Collections.<String>emptySet());
+        return this.stickyBucketManager.fetchAssignments(identifiers)
+                .thenApply(docs -> {
+                    context.setStickyBucketAssignmentDocs(new PrefetchedStickyDocs(docs, identifiers));
+                    return context;
+                });
+    }
+
+    /**
+     * Completes when every pending sticky bucket save has been <em>attempted</em>. This is not a
+     * durability guarantee: a save the store rejects is logged and kept for the next write or flush,
+     * so a completed flush future means "no save is still outstanding", not "every assignment
+     * reached the store".
+     * Fire-and-forget writes do not need this; short-lived processes should await it (or call
+     * {@link #shutdown()}, which flushes automatically) before exiting to drain in-flight saves.
+     *
+     * @return a future completing when all pending saves have been attempted
+     */
+    public CompletableFuture<Void> flushStickyBucketSaves() {
+        if (this.stickyBucketManager == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return this.stickyBucketManager.flush();
+    }
+
+    private JsonObject mergeGlobalAttributes(@Nullable JsonObject userAttributes) {
+        JsonObject merged = this.options.getGlobalAttributes() == null
+                ? new JsonObject() : this.options.getGlobalAttributes().deepCopy();
+        if (userAttributes != null) {
+            for (Map.Entry<String, JsonElement> entry : userAttributes.entrySet()) {
+                merged.add(entry.getKey(), entry.getValue());
+            }
+        }
+        return merged;
+    }
+
+    private Map<String, String> stickyIdentifierAttributesFor(JsonObject mergedAttributes,
+                                                              GlobalContext snapshot,
+                                                              Set<String> extraIdentifiers) {
+        Set<String> identifiers = new HashSet<>(resolveStickyIdentifierAttributes(snapshot));
+        if (extraIdentifiers != null) {
+            identifiers.addAll(extraIdentifiers);
+        }
+        return StickyAttributeValues.of(mergedAttributes, identifiers);
+    }
+
+    /**
+     * Every attribute a loaded feature's experiment can hash on, plus the configured ones. The
+     * configured list only adds to the derived set: an experiment whose hash attribute were left
+     * unread would be bucketed again and its stored assignment replaced.
+     */
+    private Set<String> resolveStickyIdentifierAttributes(GlobalContext snapshot) {
+        Set<String> derived = snapshot.getDerivedStickyIdentifierAttributes();
+        if (derived == null) {
+            derived = deriveStickyIdentifierAttributes(snapshot.getFeatures());
+            snapshot.setDerivedStickyIdentifierAttributes(derived);
+        }
+        List<String> configured = this.options.getStickyBucketIdentifierAttributes();
+        if (configured == null || configured.isEmpty()) {
+            return derived;
+        }
+        Set<String> identifiers = new HashSet<>(derived);
+        identifiers.addAll(configured);
+        return identifiers;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Set<String> deriveStickyIdentifierAttributes(@Nullable Map<String, Feature<?>> features) {
+        Set<String> attributes = new HashSet<>();
+        if (features == null) {
+            return attributes;
+        }
+        for (Feature<?> feature : features.values()) {
+            if (feature == null || feature.getRules() == null) {
+                continue;
+            }
+            for (FeatureRule rule : (List<FeatureRule>) (List) feature.getRules()) {
+                if (rule.getVariations() != null && !rule.getVariations().isEmpty()) {
+                    attributes.add(rule.getHashAttribute() != null ? rule.getHashAttribute() : "id");
+                    if (rule.getFallbackAttribute() != null) {
+                        attributes.add(rule.getFallbackAttribute());
+                    }
+                }
+            }
+        }
+        return attributes;
+    }
+
+    /**
+     * Reads the user's sticky bucket documents, blocking the calling thread until they arrive.
+     *
+     * @return the documents, or {@code null} when the store could not be read. The caller then
+     * evaluates with this process's own assignments only and must not persist the result: a
+     * variation bucketed without the stored assignment could replace it in the store.
+     */
+    @Nullable
+    private Map<String, StickyAssignmentsDocument> fetchStickyDocsBlocking(Map<String, String> attributes) {
+        try {
+            return this.stickyBucketManager.fetchAssignmentsOnCallerThread(attributes).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted while fetching sticky bucket assignments", e);
+        } catch (ExecutionException e) {
+            logFailedStickyRead(e.getCause() == null ? e : e.getCause());
+            return null;
+        }
     }
 
     /** Attaches this client's own plugin registry so events never route through another client's plugins. */
     private EvaluationContext withPluginRegistry(EvaluationContext context) {
         context.setPluginRegistry(this.pluginRegistry);
+        context.setSharedExperimentTracker(this.exposureTracker);
+        context.setSuppressTrackingErrors(true);
         return context;
     }
 
