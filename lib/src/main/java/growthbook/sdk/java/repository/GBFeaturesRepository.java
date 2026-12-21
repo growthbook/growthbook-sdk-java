@@ -110,11 +110,13 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     private final LruETagCache eTagCache = new LruETagCache(100);
 
     /**
-     * Raw body of the features response whose ETag is cached in {@link #eTagCache}: the payload a 304 for
-     * that ETag confirms. Null until a response with an ETag has been applied.
+     * The ETag last cached in {@link #eTagCache} together with the raw body it was issued for: the payload
+     * a 304 for that ETag confirms. Replaced as one pair, and only after the body has been read and applied,
+     * so the ETag never runs ahead of its payload. Kept only while the shared cache applies; null until a
+     * response with an ETag has been applied.
      */
     @Nullable
-    private volatile String eTagConfirmedPayload;
+    private volatile ETaggedPayload eTagConfirmedPayload;
 
     /**
      * Endpoint for GET request
@@ -1812,10 +1814,11 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
             if (response.code() == HttpURLConnection.HTTP_NOT_MODIFIED) {
                 log.info("Features not modified (304). Using existing data.");
                 this.refreshExpiresAt();
-                // A 304 confirms the payload our ETag belongs to. Renew the shared entry only if it still
-                // holds that payload, so a 304 never keeps an older payload another repository stored alive.
+                // A 304 confirms the payload the request's ETag belongs to. Renew the shared entry only if it
+                // still holds that payload, so a 304 never keeps an older payload another repository stored alive.
                 if (sharedCacheApplicable()) {
-                    SHARED_CACHE.touch(this.sharedCacheKey, this.eTagConfirmedPayload);
+                    SHARED_CACHE.touch(this.sharedCacheKey,
+                            confirmedPayloadFor(response.request().header(HttpHeaders.IF_NONE_MATCH.getHeader())));
                 }
                 this.onRefreshSuccess(getFeaturesJson());
                 recordRefreshSuccess(false);
@@ -1855,18 +1858,19 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                 );
             }
 
-            String newETag = null;
-            if (response.code() == HttpURLConnection.HTTP_OK && this.featuresEndpoint.matches(FEATURES_ENDPOINT_PATTERN)) {
-                newETag = response.header("ETag");
-                if (newETag != null) {
-                    eTagCache.put(this.featuresEndpoint, newETag);
-                }
-            }
-
             String responseJson = responseBody.string();
             boolean featuresChanged = onResponseJson(responseJson, false);
-            if (newETag != null) {
-                this.eTagConfirmedPayload = responseJson;
+
+            // Cache the ETag only once its body has been read and applied, and together with that body, so a
+            // failed read cannot leave a new ETag paired with an older payload.
+            if (this.featuresEndpoint.matches(FEATURES_ENDPOINT_PATTERN)) {
+                String newETag = response.header("ETag");
+                if (newETag != null) {
+                    if (sharedCacheApplicable()) {
+                        this.eTagConfirmedPayload = new ETaggedPayload(newETag, responseJson);
+                    }
+                    eTagCache.put(this.featuresEndpoint, newETag);
+                }
             }
             recordRefreshSuccess(false);
             this.featureRefreshNotifier.notifySuccess(
@@ -1987,6 +1991,27 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         if (this.ownsHttpClient) {
             releaseHttpClient(this.okHttpClient);
             log.info("OkHttpClient shutdown");
+        }
+    }
+
+    /**
+     * Returns the payload a 304 for {@code sentETag} confirms, or {@code null} when that ETag is not the
+     * one paired with the last applied payload (for example a concurrent refresh has replaced it).
+     */
+    @Nullable
+    private String confirmedPayloadFor(@Nullable String sentETag) {
+        ETaggedPayload confirmed = this.eTagConfirmedPayload;
+        return confirmed != null && confirmed.eTag.equals(sentETag) ? confirmed.payload : null;
+    }
+
+    /** An ETag and the raw response body it was issued for. */
+    private static final class ETaggedPayload {
+        private final String eTag;
+        private final String payload;
+
+        private ETaggedPayload(String eTag, String payload) {
+            this.eTag = eTag;
+            this.payload = payload;
         }
     }
 
