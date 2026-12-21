@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.13.2](https://github.com/growthbook/growthbook-sdk-java/compare/0.13.1...0.13.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* evaluate features updated on the GBContext after GrowthBook is built ([#310](https://github.com/growthbook/growthbook-sdk-java/issues/310)) ([368b074](https://github.com/growthbook/growthbook-sdk-java/commit/368b07440797e1cd8e4836368603dae84aa9b0ba))
+* read an inline experiment's sticky bucket document when the context was prefetched ([#300](https://github.com/growthbook/growthbook-sdk-java/issues/300)) ([2445873](https://github.com/growthbook/growthbook-sdk-java/commit/24458734d5cf79393bb9644bd38ae5b8a78fe3b3))
+
+## [0.13.1](https://github.com/growthbook/growthbook-sdk-java/compare/0.13.0...0.13.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* stop logging a normal sse stream close as a failed reconnect ([#304](https://github.com/growthbook/growthbook-sdk-java/issues/304)) ([be5bdbf](https://github.com/growthbook/growthbook-sdk-java/commit/be5bdbf9f0550bb86e5f5329e52d4e366fa5c8b3))
+
 ## [0.13.0](https://github.com/growthbook/growthbook-sdk-java/compare/0.12.0...0.13.0) (2026-11-21)
 
 ### Features
