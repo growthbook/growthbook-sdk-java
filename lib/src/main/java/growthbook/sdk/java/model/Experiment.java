@@ -158,6 +158,68 @@ public class Experiment<ValueType> {
     @Nullable
     Map<String, Object> customFields;
 
+    /**
+     * URL targeting rules. When non-null, the experiment applies only if the evaluation URL is
+     * targeted by these rules; an empty list targets no URL. When null, the URL is not checked.
+     */
+    @Nullable
+    ArrayList<UrlTarget> urlPatterns;
+
+    /**
+     * Same as the all-arguments constructor, without {@code urlPatterns}. Kept for binary
+     * compatibility with callers compiled against earlier versions.
+     */
+    public Experiment(
+            String key,
+            ArrayList<ValueType> variations,
+            @Nullable ArrayList<Double> weights,
+            @Nullable Boolean isActive,
+            @Nullable Double coverage,
+            @Nullable JsonObject conditionJson,
+            @Nullable ArrayList<ParentCondition> parentConditions,
+            @Nullable Namespace namespace,
+            @Nullable Integer force,
+            String hashAttribute,
+            @Nullable Integer hashVersion,
+            @Nullable ArrayList<BucketRange> ranges,
+            @Nullable ArrayList<VariationMeta> meta,
+            @Nullable ArrayList<Filter> filters,
+            @Nullable String seed,
+            @Nullable String name,
+            @Nullable String phase,
+            @Nullable String fallbackAttribute,
+            @Nullable Boolean disableStickyBucketing,
+            @Nullable Integer bucketVersion,
+            @Nullable Integer minBucketVersion,
+            @Nullable Map<String, Object> customFields
+    ) {
+        this(
+                key,
+                variations,
+                weights,
+                isActive,
+                coverage,
+                conditionJson,
+                parentConditions,
+                namespace,
+                force,
+                hashAttribute,
+                hashVersion,
+                ranges,
+                meta,
+                filters,
+                seed,
+                name,
+                phase,
+                fallbackAttribute,
+                disableStickyBucketing,
+                bucketVersion,
+                minBucketVersion,
+                customFields,
+                null
+        );
+    }
+
     public Experiment(
             String key,
             ArrayList<ValueType> variations,
@@ -203,6 +265,7 @@ public class Experiment<ValueType> {
                 disableStickyBucketing,
                 bucketVersion,
                 minBucketVersion,
+                null,
                 null
         );
     }
