@@ -180,6 +180,56 @@ class UserScopedGrowthBookTest {
     }
 
     @Test
+    @DisplayName("Verify: each scoped instance's own callback receives an exposure already tracked for the same user by another instance")
+    void perUserCallbacksOfSeparateInstancesEachReceiveExposure() throws IOException {
+        // Given
+        CountingTrackingCallback firstRequestCallback = new CountingTrackingCallback();
+        CountingTrackingCallback secondRequestCallback = new CountingTrackingCallback();
+
+        GrowthBookClient client = initializedClient();
+        try {
+            UserScopedGrowthBook firstRequest = client.createScopedInstance(
+                    UserContext.builder().attributesJson("{\"id\":\"1\"}").build())
+                    .setTrackingCallback(firstRequestCallback);
+            UserScopedGrowthBook secondRequest = client.createScopedInstance(
+                    UserContext.builder().attributesJson("{\"id\":\"1\"}").build())
+                    .setTrackingCallback(secondRequestCallback);
+
+            // When
+            firstRequest.run(inlineExperiment());
+            secondRequest.run(inlineExperiment());
+            firstRequest.run(inlineExperiment());
+
+            // Then
+            assertEquals(1, firstRequestCallback.calls.get());
+            assertEquals(1, secondRequestCallback.calls.get());
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: one callback shared by several scoped instances receives each exposure once")
+    void sharedPerUserCallbackIsDeduplicatedAcrossInstances() throws IOException {
+        // Given
+        CountingTrackingCallback sharedCallback = new CountingTrackingCallback();
+
+        GrowthBookClient client = initializedClient();
+        try {
+            UserContext user = UserContext.builder().attributesJson("{\"id\":\"1\"}").build();
+
+            // When
+            client.createScopedInstance(user).setTrackingCallback(sharedCallback).run(inlineExperiment());
+            client.createScopedInstance(user).setTrackingCallback(sharedCallback).run(inlineExperiment());
+
+            // Then
+            assertEquals(1, sharedCallback.calls.get());
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
     @DisplayName("Verify: evaluations fall back to the client-level tracking callback when no per-user callback is set")
     void fallsBackToClientTrackingCallbackWhenNoPerUserCallback() throws IOException {
         // Given
@@ -279,6 +329,62 @@ class UserScopedGrowthBookTest {
             // Then
             assertEquals("1", scoped.getUserContext().getAttributes().get("id").getAsString());
             assertNotNull(before);
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: attributesJson follows the attributes after updateAttributes and setAttributes")
+    void attributesJsonFollowsAttributeMutators() throws IOException {
+        // Given
+        GrowthBookClient client = initializedClient();
+        try {
+            UserScopedGrowthBook scoped = client.createScopedInstance(
+                    UserContext.builder().attributesJson("{\"id\":\"1\"}").build());
+            JsonObject extra = new JsonObject();
+            extra.addProperty("plan", "pro");
+            JsonObject replacement = new JsonObject();
+            replacement.addProperty("id", "2");
+
+            // When / Then
+            scoped.updateAttributes(extra);
+            assertEquals("{\"id\":\"1\",\"plan\":\"pro\"}", scoped.getUserContext().getAttributesJson());
+
+            scoped.setAttributes(replacement);
+            assertEquals("{\"id\":\"2\"}", scoped.getUserContext().getAttributesJson());
+
+            scoped.setAttributes(null);
+            assertEquals("{}", scoped.getUserContext().getAttributesJson());
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: later changes to JsonObjects passed to the attribute mutators do not reach the bound context")
+    void attributeMutatorsCopyCallerObjects() throws IOException {
+        // Given
+        GrowthBookClient client = initializedClient();
+        try {
+            UserScopedGrowthBook scoped = client.createScopedInstance(UserContext.builder().build());
+            JsonObject replaced = new JsonObject();
+            replaced.addProperty("id", "1");
+            JsonObject nested = new JsonObject();
+            nested.addProperty("tier", "gold");
+            JsonObject merged = new JsonObject();
+            merged.add("account", nested);
+
+            // When
+            scoped.setAttributes(replaced);
+            scoped.updateAttributes(merged);
+            replaced.addProperty("id", "other");
+            nested.addProperty("tier", "changed");
+
+            // Then
+            JsonObject bound = scoped.getUserContext().getAttributes();
+            assertEquals("1", bound.get("id").getAsString());
+            assertEquals("gold", bound.getAsJsonObject("account").get("tier").getAsString());
         } finally {
             client.shutdown();
         }

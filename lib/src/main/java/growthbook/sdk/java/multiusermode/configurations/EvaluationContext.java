@@ -59,6 +59,18 @@ public class EvaluationContext {
     private ExperimentTracker sharedExperimentTracker;
 
     /**
+     * Exposure-dedup tracker for the user's own tracking callback
+     * ({@link UserContext#getTrackingCallback()}), set by the multi-user client. Dedup for that
+     * callback is scoped to the callback, not shared client-wide, so each per-request callback
+     * receives its own exposures. Null → the per-user callback is deduplicated with
+     * {@link #sharedExperimentTracker}.
+     */
+    @Nullable
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private ExperimentTracker userCallbackExperimentTracker;
+
+    /**
      * When true (set by the multi-user client), a throwing tracking callback is
      * logged and its exposure retried instead of propagating out of evaluation —
      * an analytics failure must not fail the assignment (JS/Python parity).

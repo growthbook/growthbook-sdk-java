@@ -239,15 +239,12 @@ public class UserScopedGrowthBook {
         if (attributes == null) {
             return this;
         }
-        JsonObject merged = deepCopy(userContext.getAttributes());
-        for (Map.Entry<String, JsonElement> entry : attributes.entrySet()) {
+        JsonObject current = userContext.getAttributes();
+        JsonObject merged = current == null ? new JsonObject() : current.deepCopy();
+        for (Map.Entry<String, JsonElement> entry : attributes.deepCopy().entrySet()) {
             merged.add(entry.getKey(), entry.getValue());
         }
-        this.userContext = userContext.toBuilder()
-                .attributes(merged)
-                .stickyBucketAssignmentDocs(null)
-                .build();
-        return this;
+        return replaceAttributes(merged);
     }
 
     /**
@@ -260,8 +257,14 @@ public class UserScopedGrowthBook {
      * @return this instance
      */
     public UserScopedGrowthBook setAttributes(JsonObject attributes) {
+        return replaceAttributes(attributes == null ? new JsonObject() : attributes.deepCopy());
+    }
+
+    /** Binds {@code attributes} (owned by this instance) and keeps {@code attributesJson} in step. */
+    private UserScopedGrowthBook replaceAttributes(JsonObject attributes) {
         this.userContext = userContext.toBuilder()
-                .attributes(attributes == null ? new JsonObject() : attributes)
+                .attributes(attributes)
+                .attributesJson(attributes.toString())
                 .stickyBucketAssignmentDocs(null)
                 .build();
         return this;
@@ -297,15 +300,5 @@ public class UserScopedGrowthBook {
      */
     public UserContext getUserContext() {
         return userContext;
-    }
-
-    private static JsonObject deepCopy(JsonObject source) {
-        JsonObject copy = new JsonObject();
-        if (source != null) {
-            for (Map.Entry<String, JsonElement> entry : source.entrySet()) {
-                copy.add(entry.getKey(), entry.getValue());
-            }
-        }
-        return copy;
     }
 }

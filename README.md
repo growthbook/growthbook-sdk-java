@@ -139,6 +139,16 @@ user.setForcedFeatures(Collections.singletonMap("new-checkout", false)) // force
 user.setTrackingCallback((experiment, experimentResult, userContext) -> track(experiment, experimentResult));
 ```
 
+A per-user tracking callback replaces the client-level callback for this instance's evaluations and
+deduplicates exposures on its own: it receives each exposure once, even if another request already
+tracked the same exposure for the same user. Plugins still receive each exposure once per client.
+
+The URL used for query-string experiment overrides and URL feature overrides is the per-user
+`UserContext` URL when set, otherwise `Options.url`. This applies to every `UserContext` passed to
+`GrowthBookClient`, not only scoped instances: a context that already carries the request URL now
+lets `?<experiment-key>=<variation>` in that URL force a variation in local evaluation, as it already
+did for remote evaluation.
+
 A `UserScopedGrowthBook` is intended for use within a single request/thread and is not designed for
 concurrent mutation across threads; the shared `GrowthBookClient` remains the thread-safe, long-lived
 instance.

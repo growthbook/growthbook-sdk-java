@@ -1,5 +1,8 @@
 package growthbook.sdk.java.multiusermode;
 
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import growthbook.sdk.java.callback.ExperimentRunCallback;
@@ -35,6 +38,7 @@ import growthbook.sdk.java.multiusermode.internal.GlobalContextManager;
 import growthbook.sdk.java.multiusermode.internal.ManagedListenerExecutor;
 import growthbook.sdk.java.multiusermode.internal.RemoteEvalCoordinator;
 import growthbook.sdk.java.multiusermode.internal.StickyAttributeValues;
+import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
 import growthbook.sdk.java.plugin.PluginRegistry;
 import growthbook.sdk.java.repository.FeatureSnapshot;
 import growthbook.sdk.java.repository.GBFeaturesRepository;
@@ -115,6 +119,19 @@ public class GrowthBookClient {
 
     /** Exposure dedup shared across all of this client's evaluations; sized for multi-user traffic. */
     private final ExperimentTracker exposureTracker = new ExperimentTracker(10_000);
+
+    /**
+     * Exposure dedup for per-user tracking callbacks ({@link UserContext#getTrackingCallback()}),
+     * one tracker per callback instance. Weak, identity-compared keys drop a tracker once its
+     * callback (typically one per request) is no longer referenced.
+     */
+    private final LoadingCache<TrackingCallbackWithUser, ExperimentTracker> userCallbackTrackers =
+            CacheBuilder.newBuilder()
+                    .weakKeys()
+                    .build(CacheLoader.from(callback -> new ExperimentTracker(USER_CALLBACK_TRACKER_SIZE)));
+
+    /** Distinct exposures one per-user callback dedupes before the oldest may fire again. */
+    private static final int USER_CALLBACK_TRACKER_SIZE = 1_000;
 
     /**
      * Creates a client with default options.
@@ -1375,6 +1392,12 @@ public class GrowthBookClient {
     private EvaluationContext withPluginRegistry(EvaluationContext context) {
         context.setPluginRegistry(this.pluginRegistry);
         context.setSharedExperimentTracker(this.exposureTracker);
+        TrackingCallbackWithUser userCallback = context.getUser() == null
+                ? null
+                : context.getUser().getTrackingCallback();
+        if (userCallback != null) {
+            context.setUserCallbackExperimentTracker(this.userCallbackTrackers.getUnchecked(userCallback));
+        }
         context.setSuppressTrackingErrors(true);
         return context;
     }
