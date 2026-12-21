@@ -391,7 +391,8 @@ public class GrowthBook implements IGrowthBook {
 
     /**
      * Returns where the user should be redirected by the given URL-redirect experiments, for the
-     * context URL ({@link GBContext#getUrl()}).
+     * context URL: the one {@link #run(Experiment)} targets, as set when this instance was built or
+     * by {@link #setUrl(String)}.
      *
      * <p>Mirrors the JS SDK's redirect flow for auto experiments: the experiments are taken in
      * order, and the first redirect experiment the user is in decides, with no later experiment
@@ -411,7 +412,8 @@ public class GrowthBook implements IGrowthBook {
      *         {@code null}
      */
     public String getRedirectUrl(@Nullable List<? extends Experiment<?>> experiments) {
-        return UrlRedirects.findRedirectUrl(experiments, this.context.getUrl(), experiment -> run(experiment));
+        String currentUrl = this.evaluationContext.getOptions().getUrl();
+        return UrlRedirects.findRedirectUrl(experiments, currentUrl, experiment -> run(experiment));
     }
 
     /**

@@ -74,6 +74,26 @@ class GrowthBookUrlRedirectTest {
     }
 
     @Test
+    @DisplayName("Verify: GrowthBook carries over the query of the URL it targets, not a later GBContext URL")
+    void growthBookPersistsQueryOfTargetedUrl() {
+        // Given a GrowthBook built for the home page, whose GBContext URL is then changed directly
+        GBContext context = GBContext.builder()
+                .attributesJson("{\"id\":\"user-1\"}")
+                .url(HOME + "?ref=ad")
+                .build();
+        GrowthBook growthBook = new GrowthBook(context);
+        context.setUrl(ABOUT + "?utm=mail");
+        Experiment<JsonObject> experiment = experiments().get(0);
+        experiment.setPersistQueryString(true);
+
+        // When
+        String url = growthBook.getRedirectUrl(Collections.singletonList(experiment));
+
+        // Then the redirect keeps the query of the URL the experiment was targeted against
+        assertEquals(NEW_HOME + "?ref=ad", url);
+    }
+
+    @Test
     @DisplayName("Verify: GrowthBookClient redirects from the user URL before the options URL")
     void clientPrefersUserUrl() {
         // Given

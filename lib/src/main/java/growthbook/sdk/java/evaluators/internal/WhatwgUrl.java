@@ -188,11 +188,6 @@ final class WhatwgUrl {
         return null;
     }
 
-    /** As {@code URL.searchParams.has(name)}. */
-    boolean hasSearchParam(String name) {
-        return firstSearchParam(name) != null;
-    }
-
     /**
      * The {@code href} this URL gets after its search parameters are replaced by {@code params}, as
      * when {@code URL.searchParams} is modified: the query is re-serialized as
