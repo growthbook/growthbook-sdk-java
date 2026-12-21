@@ -315,10 +315,17 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     private final boolean isCacheDisabled;
 
     /**
-     * When true, this repository participates in the process-shared payload cache and cross-instance
-     * fetch de-duplication (see {@link SharedPayloadCache}). Opt-in; defaults to false so the
-     * per-instance caching behavior is unchanged. Honored only on the
-     * {@link FeatureRefreshStrategy#STALE_WHILE_REVALIDATE} features-GET path.
+     * When true, this repository participates in the process-shared payload cache (see
+     * {@link SharedPayloadCache}). Opt-in; defaults to false so the per-instance caching behavior is
+     * unchanged. Honored only on the {@link FeatureRefreshStrategy#STALE_WHILE_REVALIDATE} features-GET path.
+     *
+     * <p>The shared cache serves and de-duplicates the initial load in {@code initialize()} and the
+     * background revalidation of a stale entry. Later refreshes (polling, the refresh after the TTL, manual
+     * {@code refreshFeatures}) still fetch per instance and publish their result to the shared entry.
+     *
+     * <p>Set it on a {@code GBFeaturesRepository} built by the caller, for example for {@code GrowthBook}
+     * instances created per request. {@code GrowthBookClient} builds its own repository and does not
+     * enable it.
      *
      * <p>The shared entry is keyed by {@code (apiHost, clientKey)} together with a fingerprint of the
      * {@code decryptionKey} (see {@link SharedFeatureCache#deriveKey}), so instances that would receive a
@@ -1270,8 +1277,7 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         // The instance that performed the network refresh has already applied the payload to itself.
         // Everyone else — followers that received the leader's payload, and a leader that reused a
         // concurrently-published fresh entry — must apply it now. This is deliberately independent of
-        // hasFeatureData: a bootstrap initialPayload sets that flag before this load, so relying on it
-        // would leave followers stuck on stale bootstrap data.
+        // hasFeatureData, which says only that some features are loaded, not that they are this payload.
         if (!appliedLocally.get()) {
             if (payload != null) {
                 seedFromSharedPayload(payload, source);
