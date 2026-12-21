@@ -59,6 +59,18 @@ public class EvaluationContext {
     private ExperimentTracker sharedExperimentTracker;
 
     /**
+     * Exposure-dedup tracker for the user's own tracking callback
+     * ({@link UserContext#getTrackingCallback()}), set by the multi-user client. Dedup for that
+     * callback is scoped to the callback, not shared client-wide, so each per-request callback
+     * receives its own exposures. Null → the per-user callback is deduplicated with
+     * {@link #sharedExperimentTracker}.
+     */
+    @Nullable
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private ExperimentTracker userCallbackExperimentTracker;
+
+    /**
      * When true (set by the multi-user client), a throwing tracking callback is
      * logged and its exposure retried instead of propagating out of evaluation —
      * an analytics failure must not fail the assignment (JS/Python parity).
@@ -72,6 +84,22 @@ public class EvaluationContext {
         this.user = user;
         this.stack = stack;
         this.options = options;
+    }
+
+    /**
+     * Resolves the URL used for URL-based targeting and query-string overrides, preferring the
+     * per-user {@link UserContext#getUrl()} (e.g. set through a user-scoped instance) over the
+     * shared client-level {@link Options#getUrl()}. Returns {@code null} when neither is set.
+     *
+     * @return the per-user URL when present, otherwise the client-level URL, or {@code null}
+     */
+    @Nullable
+    public String resolveUrl() {
+        String userUrl = this.user != null ? this.user.getUrl() : null;
+        if (userUrl != null) {
+            return userUrl;
+        }
+        return this.options != null ? this.options.getUrl() : null;
     }
 
     @Data

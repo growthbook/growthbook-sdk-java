@@ -32,6 +32,10 @@ import java.util.*;
 @Slf4j
 public class ExperimentEvaluator implements IExperimentEvaluator {
 
+    /** Distinguishes a per-user callback's dedup key from the client-wide one in a shared tracker. */
+    private static final String USER_CALLBACK_KEY_SUFFIX = "#user-callback";
+    private static final String CLIENT_CALLBACK_KEY_SUFFIX = "#client-callback";
+
     private final ConditionEvaluator conditionEvaluator = new ConditionEvaluator();
     private final GrowthBookJsonUtils jsonUtils = GrowthBookJsonUtils.getInstance();
     private final ExperimentTracker experimentTracker = new ExperimentTracker();
@@ -63,7 +67,7 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
         }
 
         // Query string overrides
-        Integer override = GrowthBookUtils.getQueryStringOverride(experiment.getKey(), context.getOptions().getUrl(), experimentVariations.size());
+        Integer override = GrowthBookUtils.getQueryStringOverride(experiment.getKey(), context.resolveUrl(), experimentVariations.size());
         if (override != null) {
             return getExperimentResult(context, experiment, override, false, featureId, null, null);
         }
@@ -403,7 +407,7 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
         if (tracks == null) {
             return;
         }
-        if (context.getOptions().getTrackingCallBackWithUser() == null
+        if (resolveTrackingCallback(context) == null
                 && context.getPluginRegistry() == null) {
             return;
         }
@@ -422,25 +426,34 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
         }
     }
 
-    /**
-     * Fires the user tracking callback and any registered plugins for a single exposure.
-     * Plugin failures are isolated by {@link PluginRegistry}; a throwing user callback
-     * propagates to {@code trackExposure}, which decides whether to retry, log or rethrow.
-     */
-    private <ValueType> void dispatchExperimentViewed(
+    private <ValueType> void firePlugins(
             EvaluationContext context,
             Experiment<ValueType> experiment,
             ExperimentResult<ValueType> result
     ) {
-        TrackingCallbackWithUser callback = context.getOptions().getTrackingCallBackWithUser();
-        if (callback != null) {
-            callback.onTrack(experiment, result, context.getUser());
-        }
         PluginRegistry pluginRegistry = context.getPluginRegistry();
         if (pluginRegistry != null) {
             pluginRegistry.fireExperimentViewed(experiment, result,
                     context.getUser() != null ? context.getUser().getAttributes() : null);
         }
+    }
+
+    @Nullable
+    private static TrackingCallbackWithUser userTrackingCallback(EvaluationContext context) {
+        return context.getUser() != null ? context.getUser().getTrackingCallback() : null;
+    }
+
+    /**
+     * Resolves the tracking callback for an evaluation, preferring a per-user callback
+     * (set through a user-scoped instance) over the client-level one.
+     *
+     * @param context the evaluation context
+     * @return the per-user callback when present, otherwise the client-level callback, or {@code null}
+     */
+    @Nullable
+    private TrackingCallbackWithUser resolveTrackingCallback(EvaluationContext context) {
+        TrackingCallbackWithUser userCallback = userTrackingCallback(context);
+        return userCallback != null ? userCallback : context.getOptions().getTrackingCallBackWithUser();
     }
 
     /**
@@ -449,20 +462,53 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
      * instead of being lost. The single-user {@code GrowthBook} class keeps its
      * existing behavior: the key stays marked and the exposure is not retried.
      *
+     * <p>Each delivery target is deduplicated on its own key, so delivering an exposure to one
+     * target never marks it as delivered to another. A per-user tracking callback replaces the
+     * client-level one and is deduplicated in its own scope
+     * ({@link EvaluationContext#getUserCallbackExperimentTracker()}), so a callback set for one
+     * request is not skipped because another request already tracked the same exposure. The
+     * client-level callback and plugins are deduplicated client-wide.
+     *
      * @param suppressErrors log the callback failure instead of rethrowing it
      */
     private <ValueType> void trackExposure(EvaluationContext context,
                                            Experiment<ValueType> experiment,
                                            ExperimentResult<ValueType> result,
                                            boolean suppressErrors) {
-        ExperimentTracker tracker = trackerFor(context);
         String key = trackingKey(experiment, result);
+        ExperimentTracker sharedTracker = trackerFor(context);
+        TrackingCallbackWithUser userCallback = userTrackingCallback(context);
+        if (userCallback != null) {
+            ExperimentTracker userTracker = context.getUserCallbackExperimentTracker();
+            ExperimentTracker callbackTracker = userTracker != null ? userTracker : sharedTracker;
+            String callbackKey = userTracker != null ? key : key + USER_CALLBACK_KEY_SUFFIX;
+            deliverOnce(callbackTracker, callbackKey, context, suppressErrors,
+                    () -> userCallback.onTrack(experiment, result, context.getUser()));
+        } else {
+            TrackingCallbackWithUser clientCallback = context.getOptions().getTrackingCallBackWithUser();
+            if (clientCallback != null) {
+                deliverOnce(sharedTracker, key + CLIENT_CALLBACK_KEY_SUFFIX, context, suppressErrors,
+                        () -> clientCallback.onTrack(experiment, result, context.getUser()));
+            }
+        }
+        PluginRegistry pluginRegistry = context.getPluginRegistry();
+        if (pluginRegistry != null && !pluginRegistry.isEmpty()) {
+            deliverOnce(sharedTracker, key, context, suppressErrors,
+                    () -> firePlugins(context, experiment, result));
+        }
+    }
+
+    private void deliverOnce(ExperimentTracker tracker,
+                             String key,
+                             EvaluationContext context,
+                             boolean suppressErrors,
+                             Runnable delivery) {
         Object claim = tracker.markIfFirst(key);
         if (claim == null) {
             return;
         }
         try {
-            dispatchExperimentViewed(context, experiment, result);
+            delivery.run();
         } catch (RuntimeException e) {
             boolean retry = context.isSuppressTrackingErrors();
             if (retry) {
