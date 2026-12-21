@@ -34,6 +34,7 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
 
     /** Distinguishes a per-user callback's dedup key from the client-wide one in a shared tracker. */
     private static final String USER_CALLBACK_KEY_SUFFIX = "#user-callback";
+    private static final String CLIENT_CALLBACK_KEY_SUFFIX = "#client-callback";
 
     private final ConditionEvaluator conditionEvaluator = new ConditionEvaluator();
     private final GrowthBookJsonUtils jsonUtils = GrowthBookJsonUtils.getInstance();
@@ -425,23 +426,6 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
         }
     }
 
-    /**
-     * Fires the client-level tracking callback and any registered plugins for a single exposure.
-     * Plugin failures are isolated by {@link PluginRegistry}; a throwing callback propagates to
-     * {@code deliverOnce}, which decides whether to retry, log or rethrow.
-     */
-    private <ValueType> void dispatchExperimentViewed(
-            EvaluationContext context,
-            Experiment<ValueType> experiment,
-            ExperimentResult<ValueType> result
-    ) {
-        TrackingCallbackWithUser callback = context.getOptions().getTrackingCallBackWithUser();
-        if (callback != null) {
-            callback.onTrack(experiment, result, context.getUser());
-        }
-        firePlugins(context, experiment, result);
-    }
-
     private <ValueType> void firePlugins(
             EvaluationContext context,
             Experiment<ValueType> experiment,
@@ -478,10 +462,12 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
      * instead of being lost. The single-user {@code GrowthBook} class keeps its
      * existing behavior: the key stays marked and the exposure is not retried.
      *
-     * <p>A per-user tracking callback replaces the client-level one. Plugins stay deduplicated
-     * client-wide, while the per-user callback is deduplicated in its own scope
+     * <p>Each delivery target is deduplicated on its own key, so delivering an exposure to one
+     * target never marks it as delivered to another. A per-user tracking callback replaces the
+     * client-level one and is deduplicated in its own scope
      * ({@link EvaluationContext#getUserCallbackExperimentTracker()}), so a callback set for one
-     * request is not skipped because another request already tracked the same exposure.
+     * request is not skipped because another request already tracked the same exposure. The
+     * client-level callback and plugins are deduplicated client-wide.
      *
      * @param suppressErrors log the callback failure instead of rethrowing it
      */
@@ -490,21 +476,26 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
                                            ExperimentResult<ValueType> result,
                                            boolean suppressErrors) {
         String key = trackingKey(experiment, result);
+        ExperimentTracker sharedTracker = trackerFor(context);
         TrackingCallbackWithUser userCallback = userTrackingCallback(context);
-        if (userCallback == null) {
-            deliverOnce(trackerFor(context), key, context, suppressErrors,
-                    () -> dispatchExperimentViewed(context, experiment, result));
-            return;
+        if (userCallback != null) {
+            ExperimentTracker userTracker = context.getUserCallbackExperimentTracker();
+            ExperimentTracker callbackTracker = userTracker != null ? userTracker : sharedTracker;
+            String callbackKey = userTracker != null ? key : key + USER_CALLBACK_KEY_SUFFIX;
+            deliverOnce(callbackTracker, callbackKey, context, suppressErrors,
+                    () -> userCallback.onTrack(experiment, result, context.getUser()));
+        } else {
+            TrackingCallbackWithUser clientCallback = context.getOptions().getTrackingCallBackWithUser();
+            if (clientCallback != null) {
+                deliverOnce(sharedTracker, key + CLIENT_CALLBACK_KEY_SUFFIX, context, suppressErrors,
+                        () -> clientCallback.onTrack(experiment, result, context.getUser()));
+            }
         }
-        deliverOnce(trackerFor(context), key, context, suppressErrors,
-                () -> firePlugins(context, experiment, result));
-        ExperimentTracker userTracker = context.getUserCallbackExperimentTracker();
-        // Without a scoped tracker, share the context's tracker under a distinct key so the
-        // plugin claim above does not swallow the callback's delivery.
-        ExperimentTracker callbackTracker = userTracker != null ? userTracker : trackerFor(context);
-        String callbackKey = userTracker != null ? key : key + USER_CALLBACK_KEY_SUFFIX;
-        deliverOnce(callbackTracker, callbackKey, context, suppressErrors,
-                () -> userCallback.onTrack(experiment, result, context.getUser()));
+        PluginRegistry pluginRegistry = context.getPluginRegistry();
+        if (pluginRegistry != null && !pluginRegistry.isEmpty()) {
+            deliverOnce(sharedTracker, key, context, suppressErrors,
+                    () -> firePlugins(context, experiment, result));
+        }
     }
 
     private void deliverOnce(ExperimentTracker tracker,

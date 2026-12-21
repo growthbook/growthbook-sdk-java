@@ -13,6 +13,7 @@ import growthbook.sdk.java.model.VariationMeta;
 import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
+import growthbook.sdk.java.plugin.GrowthBookPlugin;
 import growthbook.sdk.java.stickyBucketing.InMemoryStickyBucketServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -224,6 +225,80 @@ class UserScopedGrowthBookTest {
 
             // Then
             assertEquals(1, sharedCallback.calls.get());
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: the client-level callback receives an exposure after the per-user callback is removed")
+    void clientCallbackReceivesExposureAfterPerUserCallbackIsRemoved() throws IOException {
+        // Given
+        CountingTrackingCallback clientCallback = new CountingTrackingCallback();
+        CountingTrackingCallback userCallback = new CountingTrackingCallback();
+
+        GrowthBookClient client = initializedClient(clientCallback);
+        try {
+            UserScopedGrowthBook scoped = client.createScopedInstance(
+                    UserContext.builder().attributesJson("{\"id\":\"1\"}").build())
+                    .setTrackingCallback(userCallback);
+            scoped.run(inlineExperiment());
+
+            // When
+            scoped.setTrackingCallback(null);
+            scoped.run(inlineExperiment());
+            scoped.run(inlineExperiment());
+
+            // Then
+            assertEquals(1, userCallback.calls.get());
+            assertEquals(1, clientCallback.calls.get());
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: a later request without a per-user callback still reaches the client-level callback")
+    void laterRequestWithoutPerUserCallbackReachesClientCallback() throws IOException {
+        // Given
+        CountingTrackingCallback clientCallback = new CountingTrackingCallback();
+        CountingTrackingCallback userCallback = new CountingTrackingCallback();
+        UserContext user = UserContext.builder().attributesJson("{\"id\":\"1\"}").build();
+
+        GrowthBookClient client = initializedClient(clientCallback);
+        try {
+            client.createScopedInstance(user).setTrackingCallback(userCallback).run(inlineExperiment());
+
+            // When
+            client.createScopedInstance(user).run(inlineExperiment());
+
+            // Then
+            assertEquals(1, userCallback.calls.get());
+            assertEquals(1, clientCallback.calls.get());
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: plugins receive an exposure once whether it is tracked through a per-user or the client-level callback")
+    void pluginsReceiveExposureOnceAcrossCallbackPaths() throws IOException {
+        // Given
+        CountingPlugin plugin = new CountingPlugin();
+        UserContext user = UserContext.builder().attributesJson("{\"id\":\"1\"}").build();
+
+        GrowthBookClient client = initializedClientFrom(Options.builder()
+                .trackingCallBackWithUser(new CountingTrackingCallback())
+                .plugins(Collections.singletonList(plugin)));
+        try {
+            // When
+            client.createScopedInstance(user)
+                    .setTrackingCallback(new CountingTrackingCallback())
+                    .run(inlineExperiment());
+            client.createScopedInstance(user).run(inlineExperiment());
+
+            // Then
+            assertEquals(1, plugin.experimentViews.get());
         } finally {
             client.shutdown();
         }
@@ -715,6 +790,15 @@ class UserScopedGrowthBookTest {
                                         UserContext userContext) {
             calls.incrementAndGet();
             throw new IllegalStateException("tracking failed");
+        }
+    }
+
+    private static final class CountingPlugin implements GrowthBookPlugin {
+        private final AtomicInteger experimentViews = new AtomicInteger();
+
+        @Override
+        public <V> void onExperimentViewed(Experiment<V> experiment, ExperimentResult<V> result) {
+            experimentViews.incrementAndGet();
         }
     }
 
