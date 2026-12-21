@@ -2,6 +2,7 @@ package growthbook.sdk.java.evaluators.internal;
 
 import growthbook.sdk.java.model.UrlTarget;
 import growthbook.sdk.java.model.UrlTargetType;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
 import java.util.List;
@@ -14,8 +15,10 @@ import java.util.regex.PatternSyntaxException;
  * <p>Experiment URL targeting ({@code urlPatterns}), ported from the JS SDK's {@code isURLTargeted}
  * in {@code util.ts}. URLs are parsed by {@link WhatwgUrl}, so rules see the same {@code href},
  * {@code host}, {@code pathname}, {@code hash} and search parameters as the browser {@code URL}
- * class the JS SDK uses. Stateless and thread-safe.
+ * class the JS SDK uses. A rule that fails to evaluate never matches, as in the JS SDK, so
+ * targeting never throws. Stateless and thread-safe.
  */
+@Slf4j
 public final class UrlTargeting {
 
     private static final String WILDCARD = "_____";
@@ -35,20 +38,20 @@ public final class UrlTargeting {
      * @param url     the evaluation URL; null is treated as an empty URL
      * @param targets the experiment's URL patterns; null or empty targets nothing. Null entries
      *                are ignored.
-     * @return true when the URL is targeted
+     * @return true when the URL is targeted; a URL that cannot be parsed matches no rule
      */
     public static boolean isUrlTargeted(@Nullable String url, @Nullable List<UrlTarget> targets) {
         if (targets == null || targets.isEmpty()) {
             return false;
         }
-        String safeUrl = url == null ? "" : url;
+        WhatwgUrl actual = parseActual(url == null ? "" : url);
         boolean hasIncludeRules = false;
         boolean isIncluded = false;
         for (UrlTarget target : targets) {
             if (target == null) {
                 continue;
             }
-            boolean match = matches(safeUrl, target.getType(), target.getPattern());
+            boolean match = actual != null && matchesSafely(actual, target);
             if (Boolean.FALSE.equals(target.getInclude())) {
                 if (match) {
                     return false;
@@ -63,12 +66,27 @@ public final class UrlTargeting {
         return isIncluded || !hasIncludeRules;
     }
 
-    private static boolean matches(String url, @Nullable UrlTargetType type, @Nullable String pattern) {
-        if (type == null || pattern == null) {
+    @Nullable
+    private static WhatwgUrl parseActual(String url) {
+        try {
+            return WhatwgUrl.parse(url, ACTUAL_BASE);
+        } catch (RuntimeException e) {
+            log.debug("Could not parse the evaluation URL for URL targeting", e);
+            return null;
+        }
+    }
+
+    private static boolean matchesSafely(WhatwgUrl actual, UrlTarget target) {
+        try {
+            return matches(actual, target.getType(), target.getPattern());
+        } catch (RuntimeException e) {
+            log.debug("URL targeting rule could not be evaluated; treating it as not matching", e);
             return false;
         }
-        WhatwgUrl actual = WhatwgUrl.parse(url, ACTUAL_BASE);
-        if (actual == null) {
+    }
+
+    private static boolean matches(WhatwgUrl actual, @Nullable UrlTargetType type, @Nullable String pattern) {
+        if (type == null || pattern == null) {
             return false;
         }
         if (type == UrlTargetType.REGEX) {

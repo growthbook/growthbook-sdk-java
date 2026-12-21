@@ -114,4 +114,38 @@ class UrlTargetingTest {
     private static UrlTarget simple(String pattern, Boolean include) {
         return UrlTarget.builder().type(UrlTargetType.SIMPLE).include(include).pattern(pattern).build();
     }
+
+    @Test
+    @DisplayName("Verify: an include rule that throws while being evaluated does not match")
+    void throwingIncludeRuleDoesNotMatch() {
+        // Given
+        List<UrlTarget> targets = Collections.singletonList(new ThrowingUrlTarget(null));
+
+        // When / Then
+        assertFalse(UrlTargeting.isUrlTargeted("https://example.com/", targets));
+    }
+
+    @Test
+    @DisplayName("Verify: an exclude rule that throws while being evaluated does not exclude")
+    void throwingExcludeRuleDoesNotExclude() {
+        // Given
+        List<UrlTarget> targets = Arrays.asList(
+                new ThrowingUrlTarget(false),
+                new UrlTarget(UrlTargetType.SIMPLE, true, "example.com"));
+
+        // When / Then
+        assertTrue(UrlTargeting.isUrlTargeted("https://example.com/", targets));
+    }
+
+    /** A rule whose pattern cannot be read, standing in for any unexpected failure while matching. */
+    private static final class ThrowingUrlTarget extends UrlTarget {
+        ThrowingUrlTarget(Boolean include) {
+            super(UrlTargetType.SIMPLE, include, "unused");
+        }
+
+        @Override
+        public String getPattern() {
+            throw new IllegalStateException("pattern unavailable");
+        }
+    }
 }
