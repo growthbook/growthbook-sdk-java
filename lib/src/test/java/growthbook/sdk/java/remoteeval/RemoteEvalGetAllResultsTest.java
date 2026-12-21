@@ -2,13 +2,8 @@ package growthbook.sdk.java.remoteeval;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.google.gson.JsonObject;
 import growthbook.sdk.java.GrowthBook;
-import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.GBContext;
-import growthbook.sdk.java.multiusermode.GrowthBookClient;
-import growthbook.sdk.java.multiusermode.configurations.Options;
-import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,8 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies that experiments assigned by remote evaluation, which arrive as {@code tracks} on a
- * forced rule, are recorded by {@code getAllResults()} on both facades, with no tracking callback
- * configured.
+ * forced rule, are recorded by {@link GrowthBook#getAllResults()} with no tracking callback
+ * configured. {@code GrowthBookClient} has no {@code getAllResults()}: it serves every user.
  */
 class RemoteEvalGetAllResultsTest {
 
@@ -51,52 +46,11 @@ class RemoteEvalGetAllResultsTest {
     }
 
     @Test
-    @DisplayName("Verify: GrowthBookClient records remote-eval tracks in getAllResults without a tracking callback")
-    void clientRecordsRemoteEvalTracks() {
-        // Given
-        stubRemoteEval(TRACK_RESPONSE);
-        GrowthBookClient client = new GrowthBookClient(remoteEvalOptions());
-        assertTrue(client.initialize());
-
-        // When
-        boolean on = client.isOn("remote-feature", user("user-1"));
-
-        // Then
-        assertTrue(on);
-        ExperimentResult<?> recorded = client.getAllResults().get("track-exp");
-        assertEquals(1, recorded.getVariationId());
-        assertTrue(recorded.getInExperiment());
-        client.shutdown();
-    }
-
-    @Test
-    @DisplayName("Verify: GrowthBookClient does not record malformed remote-eval tracks")
-    void clientSkipsMalformedRemoteEvalTracks() {
-        // Given
-        stubRemoteEval(MALFORMED_TRACK_RESPONSE);
-        GrowthBookClient client = new GrowthBookClient(remoteEvalOptions());
-        assertTrue(client.initialize());
-
-        // When
-        boolean on = client.isOn("remote-feature", user("user-1"));
-
-        // Then
-        assertTrue(on);
-        assertTrue(client.getAllResults().isEmpty());
-        client.shutdown();
-    }
-
-    @Test
     @DisplayName("Verify: GrowthBook records remote-eval tracks in getAllResults without a tracking callback")
     void growthBookRecordsRemoteEvalTracks() {
         // Given
         stubRemoteEval(TRACK_RESPONSE);
-        GrowthBook growthBook = new GrowthBook(GBContext.builder()
-                .apiHost(wireMock.baseUrl())
-                .clientKey(CLIENT_KEY)
-                .remoteEval(true)
-                .attributesJson("{\"id\":\"user-1\"}")
-                .build());
+        GrowthBook growthBook = remoteEvalGrowthBook();
 
         // When
         boolean on = growthBook.isOn("remote-feature");
@@ -104,6 +58,22 @@ class RemoteEvalGetAllResultsTest {
         // Then
         assertTrue(on);
         assertEquals(1, growthBook.getAllResults().get("track-exp").getVariationId());
+        growthBook.destroy();
+    }
+
+    @Test
+    @DisplayName("Verify: GrowthBook does not record malformed remote-eval tracks")
+    void growthBookSkipsMalformedRemoteEvalTracks() {
+        // Given
+        stubRemoteEval(MALFORMED_TRACK_RESPONSE);
+        GrowthBook growthBook = remoteEvalGrowthBook();
+
+        // When
+        boolean on = growthBook.isOn("remote-feature");
+
+        // Then
+        assertTrue(on);
+        assertTrue(growthBook.getAllResults().isEmpty());
         growthBook.destroy();
     }
 
@@ -115,17 +85,12 @@ class RemoteEvalGetAllResultsTest {
                         .withBody(body)));
     }
 
-    private Options remoteEvalOptions() {
-        return Options.builder()
+    private GrowthBook remoteEvalGrowthBook() {
+        return new GrowthBook(GBContext.builder()
                 .apiHost(wireMock.baseUrl())
                 .clientKey(CLIENT_KEY)
                 .remoteEval(true)
-                .build();
-    }
-
-    private static UserContext user(String id) {
-        JsonObject attributes = new JsonObject();
-        attributes.addProperty("id", id);
-        return UserContext.builder().attributes(attributes).build();
+                .attributesJson("{\"id\":\"user-1\"}")
+                .build());
     }
 }

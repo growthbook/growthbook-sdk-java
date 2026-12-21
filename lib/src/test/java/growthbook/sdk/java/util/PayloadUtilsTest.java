@@ -439,4 +439,45 @@ class PayloadUtilsTest {
         copy.get("flag").getRules().clear();
         assertEquals(1, feature.getRules().size());
     }
+
+    @Test
+    @DisplayName("Verify: copyFeatures copies rules holding NaN and infinite values instead of throwing")
+    void copyFeaturesCopiesNonFiniteRuleValues() {
+        // Given a feature whose rules force NaN and offer infinite variations, which Gson cannot serialize
+        Feature<Object> feature = new Feature<>();
+        feature.getRules().add(FeatureRule.builder().force(new OptionalField<>(true, Double.NaN)).build());
+        feature.getRules().add(FeatureRule.builder()
+                .variations(new ArrayList<>(Arrays.asList(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)))
+                .build());
+        Map<String, Feature<?>> features = new HashMap<>();
+        features.put("flag", feature);
+
+        // When
+        Map<String, Feature<?>> copy = PayloadUtils.copyFeatures(features);
+
+        // Then both rules are copied with their values intact
+        List<? extends FeatureRule<?>> rules = copy.get("flag").getRules();
+        assertTrue(Double.isNaN((Double) rules.get(0).getForce().getValue()));
+        assertEquals(Arrays.asList(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY), rules.get(1).getVariations());
+    }
+
+    @Test
+    @DisplayName("Verify: a feature with a non-finite rule value does not prevent copying the other features")
+    void copyFeaturesKeepsOtherFeaturesWithNonFiniteRuleValue() {
+        // Given one feature with a NaN forced value next to an ordinary feature
+        Feature<Object> nonFinite = new Feature<>();
+        nonFinite.getRules().add(FeatureRule.builder().force(new OptionalField<>(true, Double.NaN)).build());
+        Feature<Object> ordinary = new Feature<>();
+        ordinary.getRules().add(FeatureRule.builder().force(new OptionalField<>(true, "on")).build());
+        Map<String, Feature<?>> features = new HashMap<>();
+        features.put("non-finite", nonFinite);
+        features.put("ordinary", ordinary);
+
+        // When
+        Map<String, Feature<?>> copy = PayloadUtils.copyFeatures(features);
+
+        // Then both features are present
+        assertEquals(2, copy.size());
+        assertEquals("on", copy.get("ordinary").getRules().get(0).getForce().getValue());
+    }
 }

@@ -4,17 +4,13 @@ import com.google.gson.JsonObject;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.Feature;
-import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
-import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
 import growthbook.sdk.java.repository.GBFeaturesRepository;
 import growthbook.sdk.java.util.PayloadUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Map;
 
 import static growthbook.sdk.java.multiusermode.GrowthBookClientTestFixtures.createDefaultOptions;
@@ -42,7 +38,6 @@ class GrowthBookClientPayloadAccessorsTest {
         // Then
         assertTrue(client.getFeatures().isEmpty());
         assertTrue(client.getExperiments().isEmpty());
-        assertTrue(client.getAllResults().isEmpty());
         assertEquals(0, client.getPayload().size());
         assertEquals(client.getPayload(), client.getDecryptedPayload());
     }
@@ -141,152 +136,6 @@ class GrowthBookClientPayloadAccessorsTest {
             assertEquals(PayloadUtils.parsePayload("{\"country\":\"US\"}"), experiment.getConditionJson());
             assertFalse(nonMatching.getInExperiment());
             assertTrue(matching.getInExperiment());
-        }
-    }
-
-    @Test
-    @DisplayName("Verify: getAllResults records the last result of every experiment run")
-    void getAllResultsReflectsRuns() {
-        // Given
-        GBFeaturesRepository repository = createMockRepository();
-        GBFeaturesRepository.GBFeaturesRepositoryBuilder builder = createMockBuilder(repository);
-
-        try (MockedStatic<GBFeaturesRepository> mocked = mockStatic(GBFeaturesRepository.class)) {
-            mocked.when(GBFeaturesRepository::builder).thenReturn(builder);
-            GrowthBookClient client = new GrowthBookClient(createDefaultOptions(null));
-            client.initialize();
-            Experiment<String> experiment = Experiment.<String>builder()
-                    .key("client-exp")
-                    .variations(new ArrayList<>(Arrays.asList("control", "variation")))
-                    .build();
-
-            // When
-            ExperimentResult<String> result = client.run(experiment, UserContext.builder().build());
-
-            // Then
-            Map<String, ExperimentResult<?>> results = client.getAllResults();
-            assertEquals(result, results.get("client-exp"));
-            assertThrows(UnsupportedOperationException.class, () -> results.put("x", null));
-        }
-    }
-
-    @Test
-    @DisplayName("Verify: client run returns a non-finite Double variation and getAllResults records it")
-    void clientRunRecordsNonFiniteDoubleVariation() {
-        // Given an Experiment<Double> whose variations the SDK's Gson cannot serialize
-        GBFeaturesRepository repository = createMockRepository();
-        GBFeaturesRepository.GBFeaturesRepositoryBuilder builder = createMockBuilder(repository);
-
-        try (MockedStatic<GBFeaturesRepository> mocked = mockStatic(GBFeaturesRepository.class)) {
-            mocked.when(GBFeaturesRepository::builder).thenReturn(builder);
-            GrowthBookClient client = new GrowthBookClient(createDefaultOptions(null));
-            client.initialize();
-            Experiment<Double> experiment = Experiment.<Double>builder()
-                    .key("client-double-exp")
-                    .variations(new ArrayList<>(Arrays.asList(Double.NaN, Double.POSITIVE_INFINITY)))
-                    .build();
-
-            // When
-            ExperimentResult<Double> result = client.run(experiment, UserContext.builder().build());
-
-            // Then run returned normally and the recorded result holds the same non-finite value
-            Double recorded = (Double) client.getAllResults().get("client-double-exp").getValue();
-            assertEquals(result.getValue(), recorded);
-            assertFalse(Double.isFinite(recorded));
-        }
-    }
-
-    @Test
-    @DisplayName("Verify: shutdown clears the results tracked by getAllResults")
-    void shutdownClearsResults() {
-        // Given
-        GBFeaturesRepository repository = createMockRepository();
-        GBFeaturesRepository.GBFeaturesRepositoryBuilder builder = createMockBuilder(repository);
-
-        try (MockedStatic<GBFeaturesRepository> mocked = mockStatic(GBFeaturesRepository.class)) {
-            mocked.when(GBFeaturesRepository::builder).thenReturn(builder);
-            GrowthBookClient client = new GrowthBookClient(createDefaultOptions(null));
-            client.initialize();
-            client.run(Experiment.<String>builder()
-                    .key("client-exp")
-                    .variations(new ArrayList<>(Arrays.asList("control", "variation")))
-                    .build(), UserContext.builder().build());
-            assertFalse(client.getAllResults().isEmpty());
-
-            // When
-            client.shutdown();
-
-            // Then
-            assertTrue(client.getAllResults().isEmpty());
-        }
-    }
-
-    @Test
-    @DisplayName("Verify: a run still in flight when shutdown completes does not record its result")
-    void runInFlightDuringShutdownIsNotRecorded() {
-        // Given
-        GBFeaturesRepository repository = createMockRepository();
-        GBFeaturesRepository.GBFeaturesRepositoryBuilder builder = createMockBuilder(repository);
-
-        try (MockedStatic<GBFeaturesRepository> mocked = mockStatic(GBFeaturesRepository.class)) {
-            mocked.when(GBFeaturesRepository::builder).thenReturn(builder);
-            Options options = createDefaultOptions(null);
-            ShutdownOnTrack shutdownOnTrack = new ShutdownOnTrack();
-            options.setTrackingCallBackWithUser(shutdownOnTrack);
-            GrowthBookClient client = new GrowthBookClient(options);
-            shutdownOnTrack.client = client;
-            client.initialize();
-            Experiment<String> experiment = Experiment.<String>builder()
-                    .key("client-exp")
-                    .variations(new ArrayList<>(Arrays.asList("control", "variation")))
-                    .build();
-
-            // When
-            ExperimentResult<String> result = client.run(experiment,
-                    UserContext.builder().attributesJson("{\"id\": \"user-1\"}").build());
-
-            // Then
-            assertEquals(1, shutdownOnTrack.calls);
-            assertTrue(result.getInExperiment());
-            assertTrue(client.getAllResults().isEmpty());
-        }
-    }
-
-    @Test
-    @DisplayName("Verify: a run after shutdown does not record its result")
-    void runAfterShutdownIsNotRecorded() {
-        // Given
-        GBFeaturesRepository repository = createMockRepository();
-        GBFeaturesRepository.GBFeaturesRepositoryBuilder builder = createMockBuilder(repository);
-
-        try (MockedStatic<GBFeaturesRepository> mocked = mockStatic(GBFeaturesRepository.class)) {
-            mocked.when(GBFeaturesRepository::builder).thenReturn(builder);
-            GrowthBookClient client = new GrowthBookClient(createDefaultOptions(null));
-            client.initialize();
-            client.shutdown();
-
-            // When
-            client.run(Experiment.<String>builder()
-                    .key("client-exp")
-                    .variations(new ArrayList<>(Arrays.asList("control", "variation")))
-                    .build(), UserContext.builder().build());
-
-            // Then
-            assertTrue(client.getAllResults().isEmpty());
-        }
-    }
-
-    /** Shuts the client down from inside the tracking callback, i.e. mid-run, before results are published. */
-    private static final class ShutdownOnTrack implements TrackingCallbackWithUser {
-        private GrowthBookClient client;
-        private int calls;
-
-        @Override
-        public <ValueType> void onTrack(Experiment<ValueType> experiment,
-                                        ExperimentResult<ValueType> experimentResult,
-                                        UserContext userContext) {
-            calls++;
-            client.shutdown();
         }
     }
 }
