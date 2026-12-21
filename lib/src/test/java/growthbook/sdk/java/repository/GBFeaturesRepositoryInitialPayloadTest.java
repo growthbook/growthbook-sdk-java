@@ -33,7 +33,10 @@ import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
@@ -45,6 +48,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code init({payload})} / {@code initSync()} behaviour.
  */
 class GBFeaturesRepositoryInitialPayloadTest {
+
+    private static final long NOW_MILLIS = 1_700_000_000_000L;
 
     private static final FeatureFetchRetryPolicy NO_DELAY_RETRY_POLICY =
             new FeatureFetchRetryPolicy(1, Duration.ZERO, Duration.ZERO);
@@ -226,7 +231,7 @@ class GBFeaturesRepositoryInitialPayloadTest {
                 .clientKey("sdk-abc123")
                 .okHttpClient(httpClient)
                 .retryPolicy(NO_DELAY_RETRY_POLICY)
-                .cacheManager(new FreshTimestampCacheManager(PAYLOAD_FLAG_OFF))
+                .cacheManager(new FreshTimestampCacheManager(PAYLOAD_FLAG_OFF, NOW_MILLIS))
                 .initialPayload(PAYLOAD_FLAG_ON)
                 .build();
         AtomicReference<FeatureRefreshEvent> failure = new AtomicReference<>();
@@ -399,15 +404,17 @@ class GBFeaturesRepositoryInitialPayloadTest {
     }
 
     private static GBFeaturesRepository seededRepositoryWithFreshCache(OkHttpClient httpClient, String cachedPayload) {
-        return GBFeaturesRepository.builder()
+        GBFeaturesRepository repository = GBFeaturesRepository.builder()
                 .apiHost("http://localhost:80")
                 .clientKey("sdk-abc123")
                 .okHttpClient(httpClient)
                 .retryPolicy(NO_DELAY_RETRY_POLICY)
-                .cacheManager(new FreshTimestampCacheManager(cachedPayload))
+                .cacheManager(new FreshTimestampCacheManager(cachedPayload, NOW_MILLIS))
                 .backgroundFetchInterval(Duration.ofHours(1))
                 .initialPayload(PAYLOAD_FLAG_ON)
                 .build();
+        repository.setClock(Clock.fixed(Instant.ofEpochMilli(NOW_MILLIS), ZoneOffset.UTC));
+        return repository;
     }
 
     private static void installScheduler(GBFeaturesRepository repository, ScheduledExecutorService scheduler)
@@ -455,13 +462,16 @@ class GBFeaturesRepositoryInitialPayloadTest {
     }
 
     /**
-     * Cache whose timestamp is always "just written", so freshness alone would suppress a refresh.
+     * Cache written at a fixed instant; with the repository clock fixed at that instant, the cache
+     * reads as just written, so freshness alone would suppress a refresh.
      */
     private static final class FreshTimestampCacheManager implements GbCacheManager {
         private final String payload;
+        private final long writtenAtMillis;
 
-        FreshTimestampCacheManager(String payload) {
+        FreshTimestampCacheManager(String payload, long writtenAtMillis) {
             this.payload = payload;
+            this.writtenAtMillis = writtenAtMillis;
         }
 
         @Override
@@ -479,7 +489,7 @@ class GBFeaturesRepositoryInitialPayloadTest {
 
         @Override
         public Long getLastUpdatedMillis(String key) {
-            return System.currentTimeMillis();
+            return writtenAtMillis;
         }
     }
 

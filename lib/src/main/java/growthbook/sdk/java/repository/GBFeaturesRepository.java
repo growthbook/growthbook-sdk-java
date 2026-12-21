@@ -54,6 +54,7 @@ import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
@@ -765,6 +766,17 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         this.pollSchedulerFactory = Objects.requireNonNull(pollSchedulerFactory, "pollSchedulerFactory");
     }
 
+    /** Source of the time that cache freshness and the last-successful-fetch timestamp use. */
+    private volatile Clock clock = Clock.systemUTC();
+
+    /**
+     * Overrides the clock used for cache freshness and the last-successful-fetch timestamp.
+     * Package-private seam for deterministic tests.
+     */
+    void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
     private void schedulePolling() {
         if (this.refreshStrategy == FeatureRefreshStrategy.SERVER_SENT_EVENTS) {
             return;
@@ -1227,7 +1239,8 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                 this.lastSuccessfulFetchAtMillis::get,
                 () -> FeatureRefreshCacheFreshness.timestampMillisOrUnknown(readCacheLastUpdatedMillis()),
                 () -> this.hasFeatureData.get() && !isServingInitialPayloadOnly(),
-                () -> loadCachedFeaturesForSkippedRefresh(source)
+                () -> loadCachedFeaturesForSkippedRefresh(source),
+                () -> this.clock.millis()
         );
     }
 
@@ -1722,7 +1735,7 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         this.hasFeatureData.set(true);
 
         if (!isFromCache) {
-            this.lastSuccessfulFetchAtMillis.set(System.currentTimeMillis());
+            this.lastSuccessfulFetchAtMillis.set(this.clock.millis());
             this.onRefreshSuccess(payload.features);
         }
         // bump TTL only after successful processing

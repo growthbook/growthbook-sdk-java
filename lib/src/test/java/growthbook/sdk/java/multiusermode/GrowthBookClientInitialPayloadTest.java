@@ -138,7 +138,7 @@ class GrowthBookClientInitialPayloadTest {
         Options options = Options.builder()
                 .apiHost("http://localhost:" + wireMock.port())
                 .clientKey("sdk-abc123")
-                .cacheManager(new FreshCacheManager("{\"features\":{\"my-flag\":{\"defaultValue\":false}}}"))
+                .cacheManager(new PersistedCacheManager("{\"features\":{\"my-flag\":{\"defaultValue\":false}}}"))
                 .retryPolicy(NO_DELAY_RETRY_POLICY)
                 .initialPayload("{\"features\":{\"my-flag\":{\"defaultValue\":true}}}")
                 .build();
@@ -165,13 +165,13 @@ class GrowthBookClientInitialPayloadTest {
     }
 
     /**
-     * Shared cache that holds a payload, standing in for one stored by an earlier live fetch, and
-     * always reports it as just written.
+     * Shared cache that holds a payload, standing in for one stored by an earlier live fetch. Its
+     * write time is unknown, so freshness plays no part in the fallback.
      */
-    private static final class FreshCacheManager implements GbCacheManager {
+    private static final class PersistedCacheManager implements GbCacheManager {
         private final String payload;
 
-        FreshCacheManager(String payload) {
+        PersistedCacheManager(String payload) {
             this.payload = payload;
         }
 
@@ -190,7 +190,7 @@ class GrowthBookClientInitialPayloadTest {
 
         @Override
         public Long getLastUpdatedMillis(String key) {
-            return System.currentTimeMillis();
+            return null;
         }
     }
 
