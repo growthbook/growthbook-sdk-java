@@ -21,6 +21,7 @@ import growthbook.sdk.java.stickyBucketing.StickyBucketService;
 import growthbook.sdk.java.util.ForcedVariationsUtils;
 import lombok.Builder;
 import lombok.Data;
+import lombok.ToString;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
@@ -546,8 +547,11 @@ public class Options {
      * endpoint response ({@code {"features": {...}, "savedGroups": {...}}}, or {@code encryptedFeatures}
      * when {@link #decryptionKey} is set). The payload is only a bridge: the first successful network
      * refresh replaces it.
+     *
+     * <p>Excluded from {@link #toString()}: it can be large, and saved groups may list user identifiers.
      */
     @Nullable
+    @ToString.Exclude
     private String initialPayload;
 
     /**

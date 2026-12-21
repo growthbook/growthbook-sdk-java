@@ -81,4 +81,18 @@ class OptionsTest {
         assertTrue(arities.containsAll(Arrays.asList(21, 28, 29, 30)),
                 "missing positional Options constructors, found arities: " + arities);
     }
+
+    @Test
+    void toStringOmitsInitialPayload() {
+        Options options = Options.builder()
+                .initialPayload("{\"features\":{},\"savedGroups\":{\"grp_marker\":[\"user-marker\"]}}")
+                .build();
+
+        String rendered = options.toString();
+
+        assertFalse(rendered.contains("initialPayload"), rendered);
+        assertFalse(rendered.contains("user-marker"), rendered);
+        assertEquals("{\"features\":{},\"savedGroups\":{\"grp_marker\":[\"user-marker\"]}}",
+                options.getInitialPayload());
+    }
 }
