@@ -642,6 +642,10 @@ public class Options {
      * {@code n} attempts, a persistently unreachable endpoint can take up to {@code n ×
      * requestTimeout} plus the policy's retry backoff between attempts before initialization
      * gives up.
+     *
+     * <p>Applies to {@code GrowthBookClient} only. With {@code GrowthBook} + {@code GBContext}, set it on
+     * the {@code GBFeaturesRepository} builder; remote evaluation through {@code GrowthBook} and
+     * {@code NativeJavaGbFeatureRepository} are not bounded by it.
      */
     @Nullable
     private Duration requestTimeout;

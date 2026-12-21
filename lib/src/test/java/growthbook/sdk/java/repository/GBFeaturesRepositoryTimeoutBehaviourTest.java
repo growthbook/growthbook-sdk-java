@@ -2,19 +2,29 @@ package growthbook.sdk.java.repository;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import growthbook.sdk.java.exception.FeatureFetchException;
 import growthbook.sdk.java.retry.FeatureFetchRetryPolicy;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import okio.Buffer;
+import okio.BufferedSource;
+import okio.Okio;
+import okio.Source;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.io.IOException;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
-import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,7 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Exercises {@code requestTimeout} against a real HTTP server whose features body arrives slowly, in
- * chunks spaced closer than the read timeout, so only the whole-call timeout can cut it.
+ * chunks spaced closer than the read timeout, so only the whole-call timeout can cut it. These two
+ * tests need real time by nature; the ETag guard is checked with a body that fails to read instead.
  */
 class GBFeaturesRepositoryTimeoutBehaviourTest {
 
@@ -81,27 +92,37 @@ class GBFeaturesRepositoryTimeoutBehaviourTest {
     }
 
     @Test
-    @Timeout(10)
-    @DisplayName("A body cut by the timeout does not cache its ETag, so the retry is not a 304 for unstored features")
-    void timedOutBodyDoesNotCacheETag() throws FeatureFetchException {
-        // Given: the first response carries an ETag and a slow body; later ones are fast, and a request
+    @DisplayName("A features body that fails to read does not cache its ETag, so the retry is not a 304 for unstored features")
+    void failedBodyReadDoesNotCacheETag() throws FeatureFetchException {
+        // Given: the first response carries an ETag and a body that fails mid-read; a later request
         // presenting that ETag would get a 304.
-        String scenario = "etag";
-        wireMock.stubFor(get(urlPathMatching(FEATURES_PATH)).inScenario(scenario)
-                .whenScenarioStateIs(Scenario.STARTED)
-                .willReturn(aResponse().withStatus(200).withHeader("ETag", "\"v1\"").withBody(FEATURES)
-                        .withChunkedDribbleDelay(CHUNKS, SLOW_BODY_MILLIS))
-                .willSetStateTo("fast"));
-        wireMock.stubFor(get(urlPathMatching(FEATURES_PATH)).inScenario(scenario)
-                .whenScenarioStateIs("fast")
-                .withHeader("If-None-Match", equalTo("\"v1\""))
-                .atPriority(1)
-                .willReturn(aResponse().withStatus(304)));
-        wireMock.stubFor(get(urlPathMatching(FEATURES_PATH)).inScenario(scenario)
-                .whenScenarioStateIs("fast")
-                .atPriority(2)
-                .willReturn(aResponse().withStatus(200).withHeader("ETag", "\"v1\"").withBody(FEATURES)));
-        GBFeaturesRepository subject = repository(REQUEST_TIMEOUT);
+        AtomicInteger calls = new AtomicInteger();
+        OkHttpClient client = new OkHttpClient.Builder()
+                .addInterceptor(chain -> {
+                    Request request = chain.request();
+                    Response.Builder response = new Response.Builder()
+                            .request(request)
+                            .protocol(Protocol.HTTP_1_1)
+                            .message("OK")
+                            .header("ETag", "\"v1\"");
+                    if (calls.getAndIncrement() == 0) {
+                        return response.code(200).body(new FailingBody()).build();
+                    }
+                    if ("\"v1\"".equals(request.header("If-None-Match"))) {
+                        return response.code(304).body(ResponseBody.create("", null)).build();
+                    }
+                    return response.code(200)
+                            .body(ResponseBody.create(FEATURES, MediaType.get("application/json")))
+                            .build();
+                })
+                .build();
+        GBFeaturesRepository subject = GBFeaturesRepository.builder()
+                .apiHost("http://localhost")
+                .clientKey(CLIENT_KEY)
+                .isCacheDisabled(true)
+                .retryPolicy(SINGLE_ATTEMPT)
+                .okHttpClient(client)
+                .build();
         assertThrows(FeatureFetchException.class, subject::fetchFeatures);
 
         // When
@@ -126,5 +147,37 @@ class GBFeaturesRepositoryTimeoutBehaviourTest {
                 .retryPolicy(SINGLE_ATTEMPT)
                 .requestTimeout(requestTimeout)
                 .build();
+    }
+
+    /** A response body whose read fails, as when the connection drops mid-body. */
+    private static final class FailingBody extends ResponseBody {
+        @Override
+        public MediaType contentType() {
+            return MediaType.get("application/json");
+        }
+
+        @Override
+        public long contentLength() {
+            return -1;
+        }
+
+        @Override
+        public BufferedSource source() {
+            return Okio.buffer(new Source() {
+                @Override
+                public long read(Buffer sink, long byteCount) throws IOException {
+                    throw new IOException("connection dropped mid-body");
+                }
+
+                @Override
+                public okio.Timeout timeout() {
+                    return okio.Timeout.NONE;
+                }
+
+                @Override
+                public void close() {
+                }
+            });
+        }
     }
 }
