@@ -101,12 +101,12 @@ final class SharedFeatureCache {
     }
 
     /**
-     * Refreshes the stored-at timestamp of an existing shared entry, restarting its stale/expiry window.
-     * A no-op when the key is absent. Called when a conditional refresh returns HTTP 304, confirming the
-     * cached payload is still valid.
+     * Refreshes the stored-at timestamp of the shared entry, restarting its stale/expiry window, when it
+     * still holds {@code confirmedPayload}. Called when a conditional refresh returns HTTP 304, which
+     * confirms only the payload that the repository's ETag belongs to.
      */
-    void touch(String key) {
-        cache.touch(key, clock.getAsLong());
+    void touch(String key, @Nullable String confirmedPayload) {
+        cache.touch(key, confirmedPayload, clock.getAsLong());
     }
 
     String runDeduped(String key, SingleFlight.Action<String> action) throws FeatureFetchException {

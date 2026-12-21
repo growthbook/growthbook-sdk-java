@@ -167,7 +167,7 @@ class SharedPayloadCacheTest {
         assertTrue(cache.lookup(KEY, 1500L).isStale());
 
         // When touched at t=1500
-        cache.touch(KEY, 1500L);
+        cache.touch(KEY, PAYLOAD, 1500L);
 
         // Then it is fresh again through t=2499 and still serves the same payload
         SharedPayloadCache.Lookup lookup = cache.lookup(KEY, 2400L);
@@ -182,10 +182,56 @@ class SharedPayloadCacheTest {
         SharedPayloadCache cache = cacheWith(1000L, 5000L, 10);
 
         // When touched
-        cache.touch(KEY, 100L);
+        cache.touch(KEY, PAYLOAD, 100L);
 
         // Then no entry is created
         assertNull(cache.peek(KEY));
+    }
+
+    @Test
+    @DisplayName("Verify: touch does not renew an entry that holds a different payload than the one confirmed")
+    void touchWithDifferentPayloadDoesNotRenewEntry() {
+        // Given an entry stored at t=0 that is stale by t=1500, holding a newer payload
+        SharedPayloadCache cache = cacheWith(1000L, 5000L, 10);
+        cache.put(KEY, "{\"features\":{\"v\":2}}", 0L);
+
+        // When a 304 for an older payload touches it at t=1500
+        cache.touch(KEY, PAYLOAD, 1500L);
+
+        // Then its age is unchanged, so it is still stale
+        assertTrue(cache.lookup(KEY, 1500L).isStale());
+    }
+
+    @Test
+    @DisplayName("Verify: touch without a confirmed payload does not renew the entry")
+    void touchWithoutConfirmedPayloadDoesNotRenewEntry() {
+        // Given an entry that is stale by t=1500
+        SharedPayloadCache cache = cacheWith(1000L, 5000L, 10);
+        cache.put(KEY, PAYLOAD, 0L);
+
+        // When touched with no confirmed payload
+        cache.touch(KEY, null, 1500L);
+
+        // Then it is still stale
+        assertTrue(cache.lookup(KEY, 1500L).isStale());
+    }
+
+    @Test
+    @DisplayName("Verify: lowering maxEntries trims the store immediately, keeping the most recently stored")
+    void loweringMaxEntriesTrimsImmediately() {
+        // Given three entries stored at t=0, 1 and 2
+        SharedPayloadCache cache = cacheWith(1000L, 5000L, 10);
+        cache.put("a", PAYLOAD, 0L);
+        cache.put("b", PAYLOAD, 1L);
+        cache.put("c", PAYLOAD, 2L);
+
+        // When the limit is lowered to one
+        cache.configure(new SharedPayloadCache.Settings(1000L, 5000L, 1));
+
+        // Then only the most recently stored entry remains
+        assertNull(cache.peek("a"));
+        assertNull(cache.peek("b"));
+        assertEquals(PAYLOAD, cache.peek("c"));
     }
 
     @Test

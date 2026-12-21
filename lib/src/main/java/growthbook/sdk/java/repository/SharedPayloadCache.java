@@ -104,8 +104,15 @@ final class SharedPayloadCache {
     private final Object writeLock = new Object();
     private volatile Settings settings = Settings.defaults();
 
+    /**
+     * Applies new settings and immediately trims the store to the new {@code maxEntries}, so lowering
+     * the limit takes effect without waiting for the next {@link #put}.
+     */
     void configure(Settings settings) {
-        this.settings = settings;
+        synchronized (writeLock) {
+            this.settings = settings;
+            evictToCapacity();
+        }
     }
 
     /**
@@ -145,15 +152,19 @@ final class SharedPayloadCache {
     }
 
     /**
-     * Resets the stored-at timestamp of an existing entry to {@code nowMillis}, restarting its
-     * stale/expiry window without changing the payload. No-op when the key is absent. Used when a
-     * conditional request confirms the cached payload is still valid (HTTP 304), so the entry is not
-     * needlessly reclassified {@link State#STALE} and revalidated by other instances.
+     * Resets the stored-at timestamp of the entry for {@code key} to {@code nowMillis}, restarting its
+     * stale/expiry window, but only while the entry still holds {@code confirmedPayload}. Used when a
+     * conditional request (HTTP 304) confirms that payload: a 304 vouches for the payload the caller's
+     * ETag belongs to, not for whatever another repository has since stored under the key. No-op when
+     * the key is absent, {@code confirmedPayload} is {@code null}, or the entry holds a different payload.
      */
-    void touch(String key, long nowMillis) {
+    void touch(String key, @Nullable String confirmedPayload, long nowMillis) {
+        if (confirmedPayload == null) {
+            return;
+        }
         synchronized (writeLock) {
             Entry entry = entries.get(key);
-            if (entry != null) {
+            if (entry != null && entry.payload.equals(confirmedPayload)) {
                 entries.put(key, new Entry(entry.payload, nowMillis));
             }
         }

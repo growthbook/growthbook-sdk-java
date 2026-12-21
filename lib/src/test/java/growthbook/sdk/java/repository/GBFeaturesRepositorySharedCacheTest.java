@@ -122,6 +122,23 @@ class GBFeaturesRepositorySharedCacheTest {
     }
 
     @Test
+    @DisplayName("Verify: an instance initialized from the shared cache records a successful refresh loaded from cache")
+    void sharedCacheHitRecordsRefreshSuccess() throws FeatureFetchException {
+        // Given the shared entry was warmed by a first instance
+        sharedRepository("sdk-abc").initialize();
+        GBFeaturesRepository second = sharedRepository("sdk-abc");
+
+        // When the second instance initializes from the shared cache
+        second.initialize();
+
+        // Then its refresh counters report one success served from cache
+        assertEquals(1, requestCount.get());
+        assertEquals(1, second.getRefreshSuccessCount());
+        assertEquals(0, second.getRefreshConsecutiveFailureCount());
+        assertEquals(Boolean.TRUE, second.getLastRefreshLoadedFromCache());
+    }
+
+    @Test
     @DisplayName("Verify: two instances with the same key trigger exactly one network fetch")
     void twoInstancesSameKeyTriggerSingleFetch() throws FeatureFetchException {
         // Given two repositories sharing one apiHost + clientKey, both opted into the shared cache

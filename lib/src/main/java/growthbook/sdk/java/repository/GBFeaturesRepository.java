@@ -110,6 +110,13 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     private final LruETagCache eTagCache = new LruETagCache(100);
 
     /**
+     * Raw body of the features response whose ETag is cached in {@link #eTagCache}: the payload a 304 for
+     * that ETag confirms. Null until a response with an ETag has been applied.
+     */
+    @Nullable
+    private volatile String eTagConfirmedPayload;
+
+    /**
      * Endpoint for GET request
      */
     @Getter
@@ -1355,6 +1362,7 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         long startedAtNanos = System.nanoTime();
         boolean featuresChanged = onResponseJson(payload, true);
         this.lastSuccessfulFetchAtMillis.set(System.currentTimeMillis());
+        recordRefreshSuccess(true);
         this.onRefreshSuccess(getFeaturesJson());
         this.featureRefreshNotifier.notifySuccess(
                 source,
@@ -1804,10 +1812,10 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
             if (response.code() == HttpURLConnection.HTTP_NOT_MODIFIED) {
                 log.info("Features not modified (304). Using existing data.");
                 this.refreshExpiresAt();
-                // A 304 confirms the shared entry is still valid; refresh its timestamp so it is not
-                // reclassified stale after staleTtl and revalidated by other instances for nothing.
+                // A 304 confirms the payload our ETag belongs to. Renew the shared entry only if it still
+                // holds that payload, so a 304 never keeps an older payload another repository stored alive.
                 if (sharedCacheApplicable()) {
-                    SHARED_CACHE.touch(this.sharedCacheKey);
+                    SHARED_CACHE.touch(this.sharedCacheKey, this.eTagConfirmedPayload);
                 }
                 this.onRefreshSuccess(getFeaturesJson());
                 recordRefreshSuccess(false);
@@ -1847,14 +1855,19 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                 );
             }
 
+            String newETag = null;
             if (response.code() == HttpURLConnection.HTTP_OK && this.featuresEndpoint.matches(FEATURES_ENDPOINT_PATTERN)) {
-                String newETag = response.header("ETag");
+                newETag = response.header("ETag");
                 if (newETag != null) {
                     eTagCache.put(this.featuresEndpoint, newETag);
                 }
             }
 
-            boolean featuresChanged = onResponseJson(responseBody.string(), false);
+            String responseJson = responseBody.string();
+            boolean featuresChanged = onResponseJson(responseJson, false);
+            if (newETag != null) {
+                this.eTagConfirmedPayload = responseJson;
+            }
             recordRefreshSuccess(false);
             this.featureRefreshNotifier.notifySuccess(
                     source,
