@@ -114,4 +114,94 @@ class UrlTargetingTest {
     private static UrlTarget simple(String pattern, Boolean include) {
         return UrlTarget.builder().type(UrlTargetType.SIMPLE).include(include).pattern(pattern).build();
     }
+
+    @Test
+    @DisplayName("Verify: an include rule that throws while being evaluated does not match")
+    void throwingIncludeRuleDoesNotMatch() {
+        // Given
+        List<UrlTarget> targets = Collections.singletonList(new ThrowingUrlTarget(null));
+
+        // When / Then
+        assertFalse(UrlTargeting.isUrlTargeted("https://example.com/", targets));
+    }
+
+    @Test
+    @DisplayName("Verify: an exclude rule that throws while being evaluated does not exclude")
+    void throwingExcludeRuleDoesNotExclude() {
+        // Given
+        List<UrlTarget> targets = Arrays.asList(
+                new ThrowingUrlTarget(false),
+                new UrlTarget(UrlTargetType.SIMPLE, true, "example.com"));
+
+        // When / Then
+        assertTrue(UrlTargeting.isUrlTargeted("https://example.com/", targets));
+    }
+
+    @Test
+    @DisplayName("Verify: a regex include rule that backtracks catastrophically on the URL stops and does not match")
+    void catastrophicRegexIncludeRuleDoesNotMatch() {
+        // Given a regex with nested repetition and a URL that forces it to backtrack combinatorially
+        List<UrlTarget> targets = Collections.singletonList(
+                new UrlTarget(UrlTargetType.REGEX, true, "^/(.*a){12}$"));
+
+        // When / Then
+        assertFalse(UrlTargeting.isUrlTargeted(pathologicalUrl(), targets));
+    }
+
+    @Test
+    @DisplayName("Verify: a regex exclude rule that backtracks catastrophically on the URL does not exclude")
+    void catastrophicRegexExcludeRuleDoesNotExclude() {
+        // Given
+        List<UrlTarget> targets = Arrays.asList(
+                new UrlTarget(UrlTargetType.REGEX, false, "^/(.*a){12}$"),
+                new UrlTarget(UrlTargetType.SIMPLE, true, "example.com/*"));
+
+        // When / Then
+        assertTrue(UrlTargeting.isUrlTargeted(pathologicalUrl(), targets));
+    }
+
+    @Test
+    @DisplayName("Verify: a simple rule with many wildcards that backtracks on the URL stops and does not match")
+    void backtrackingSimpleRuleDoesNotMatch() {
+        // Given a path pattern whose wildcards make a failing match polynomial in the path length
+        List<UrlTarget> targets = Collections.singletonList(
+                new UrlTarget(UrlTargetType.SIMPLE, true, "example.com/*a*a*a*a*a*a*a*a*a*a*b"));
+
+        // When / Then
+        assertFalse(UrlTargeting.isUrlTargeted(pathologicalUrl(), targets));
+    }
+
+    @Test
+    @DisplayName("Verify: an ordinary regex still matches a long URL")
+    void ordinaryRegexMatchesLongUrl() {
+        // Given
+        List<UrlTarget> targets = Collections.singletonList(
+                new UrlTarget(UrlTargetType.REGEX, true, "^/a+/checkout$"));
+        String url = "https://example.com/" + repeat('a', 4000) + "/checkout";
+
+        // When / Then
+        assertTrue(UrlTargeting.isUrlTargeted(url, targets));
+    }
+
+    private static String pathologicalUrl() {
+        return "https://example.com/" + repeat('a', 60) + "!";
+    }
+
+    private static String repeat(char c, int count) {
+        char[] chars = new char[count];
+        Arrays.fill(chars, c);
+        return new String(chars);
+    }
+
+    /** A rule whose pattern cannot be read, standing in for any unexpected failure while matching. */
+    private static final class ThrowingUrlTarget extends UrlTarget {
+        ThrowingUrlTarget(Boolean include) {
+            super(UrlTargetType.SIMPLE, include, "unused");
+        }
+
+        @Override
+        public String getPattern() {
+            throw new IllegalStateException("pattern unavailable");
+        }
+    }
 }
