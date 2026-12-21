@@ -4,8 +4,9 @@ import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 
 /**
- * Receives every experiment evaluated during feature and experiment evaluation so a facade can
- * accumulate them for {@code getAllResults()}.
+ * Receives every experiment a feature rule evaluates, including those assigned by remote evaluation,
+ * so a facade can accumulate them for {@code getAllResults()}. Direct {@code run(...)} calls are not
+ * reported here; the facade records those itself.
  *
  * <p>Distinct from {@link ExperimentRunCallback}: that fires only when an assignment changes,
  * whereas a sink records every evaluation (last write wins per experiment key). Implementations
