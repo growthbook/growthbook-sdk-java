@@ -118,15 +118,17 @@ Map<String, Feature<?>> features = gb.getFeatures();      // loaded feature defi
 List<Experiment<?>> experiments = gb.getExperiments();    // auto-experiments in the payload (if any)
 JsonObject payload = gb.getPayload();                     // raw payload as received (encrypted fields intact)
 JsonObject decrypted = gb.getDecryptedPayload();          // payload with encrypted fields decrypted
-Map<String, ExperimentResult<?>> results = gb.getAllResults(); // last result per experiment key run so far
+Map<String, ExperimentResult<?>> results = gb.getAllResults(); // GrowthBook only: last result per experiment key
 ```
 
 `getDecryptedPayload()` equals `getPayload()` when the payload is not encrypted. The decryption key is
 used only to decrypt and is never logged. `getExperiments()` returns the payload's `experiments` array,
 which only the features endpoint delivers — it is empty for a single-context `GrowthBook` (whose state
-comes from the `GBContext`) and in remote-eval mode. `getAllResults()` holds the last result of each
-experiment you run via `run(...)` (feature-triggered experiments are not tracked) and is cleared by
-`GrowthBook.destroy()` / `GrowthBookClient.shutdown()`.
+comes from the `GBContext`) and in remote-eval mode. `getAllResults()` is available on `GrowthBook` only.
+It holds the last result of each experiment you run via `run(...)` (feature-triggered experiments are
+not tracked) and is cleared by `GrowthBook.destroy()`. `GrowthBookClient` does not offer it: the client
+is shared by all users, so a client-wide result map would mix users and expose one user's identifier
+(`hashValue`) to code handling another.
 
 ### Manually create separate instance of GBContext, Repository and Growthbook classes
 

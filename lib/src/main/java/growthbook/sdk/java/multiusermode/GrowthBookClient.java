@@ -337,21 +337,6 @@ public class GrowthBookClient {
         return repository == null ? new JsonObject() : repository.getDecryptedPayloadObject();
     }
 
-    /**
-     * The last {@link ExperimentResult} observed for every experiment run through this client so far,
-     * keyed by experiment key.
-     *
-     * <p>Thread-safe and read-only: returns a defensive, unmodifiable snapshot. Returns an empty map —
-     * never {@code null} — before any experiment has been run, and always after {@link #shutdown()},
-     * including for evaluations still in flight when shutdown ran. Experiments with a {@code null}
-     * key are not tracked.
-     *
-     * @return an unmodifiable snapshot of the most recent experiment results
-     */
-    public Map<String, ExperimentResult<?>> getAllResults() {
-        return this.experimentSubscriptions.getAllResults();
-    }
-
     private static Map<String, Feature<?>> unmodifiableFeatures(Map<String, Feature<?>> source) {
         if (source == null || source.isEmpty()) {
             return Collections.emptyMap();
@@ -1107,7 +1092,6 @@ public class GrowthBookClient {
         featureRepositoryProvider.shutdown();
         this.remoteEvalCoordinator.shutdown();
         listenerExecutor.shutdown();
-        this.experimentSubscriptions.close();
         // Flush registered plugins (including the built-in tracking plugin) so
         // any buffered events are sent before the client is discarded.
         this.pluginRegistry.closeAll();
