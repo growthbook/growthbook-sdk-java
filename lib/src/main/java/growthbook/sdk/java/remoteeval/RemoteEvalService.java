@@ -1,9 +1,11 @@
 package growthbook.sdk.java.remoteeval;
 
+import growthbook.sdk.java.constants.SDKConstants;
 import growthbook.sdk.java.exception.FeatureFetchException;
 import growthbook.sdk.java.model.RequestBodyForRemoteEval;
 import growthbook.sdk.java.repository.GBFeaturesRepositoryRequestInterceptor;
 import growthbook.sdk.java.util.GrowthBookJsonUtils;
+import growthbook.sdk.java.util.RequestHeaderUtils;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -14,8 +16,6 @@ import okhttp3.ResponseBody;
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.net.HttpURLConnection;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -42,7 +42,9 @@ public class RemoteEvalService {
 
     /**
      * @param customHeaders custom headers added to every remote evaluation request,
-     *                      e.g. {@code apiHostRequestHeaders}; may be null
+     *                      e.g. {@code apiHostRequestHeaders}; may be null. Entries with an invalid
+     *                      name or value, and the SDK-managed headers in
+     *                      {@link SDKConstants#RESERVED_REQUEST_HEADERS}, are dropped with a warning
      */
     public RemoteEvalService(String apiHost, String clientKey, @Nullable Map<String, String> customHeaders) {
         this(apiHost, clientKey, null, new RemoteEvalResponseParser(), customHeaders);
@@ -68,9 +70,8 @@ public class RemoteEvalService {
         this.okHttpClient = okHttpClient == null ? new OkHttpClient() : okHttpClient;
         this.endpoint = RemoteEvalEndpoints.evalEndpoint(apiHost, clientKey);
         this.responseParser = responseParser == null ? new RemoteEvalResponseParser() : responseParser;
-        this.customHeaders = customHeaders == null || customHeaders.isEmpty()
-                ? Collections.emptyMap()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(customHeaders));
+        this.customHeaders = RequestHeaderUtils.sanitize(
+                "apiHostRequestHeaders", customHeaders, SDKConstants.RESERVED_REQUEST_HEADERS);
     }
 
     /**

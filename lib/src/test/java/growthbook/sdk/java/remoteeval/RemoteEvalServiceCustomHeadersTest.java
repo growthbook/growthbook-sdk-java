@@ -87,6 +87,45 @@ class RemoteEvalServiceCustomHeadersTest {
                 .withHeader("User-Agent", matching("growthbook-sdk-java/.*")));
     }
 
+    @Test
+    @DisplayName("Verify: null, invalid and reserved custom headers are dropped and the remote evaluation request still succeeds")
+    void invalidAndReservedHeadersAreDropped() throws Exception {
+        Map<String, String> customHeaders = new LinkedHashMap<>();
+        customHeaders.put("X-Null-Value", null);
+        customHeaders.put(null, "value");
+        customHeaders.put("X-Bad-Value", "secret\nInjected: yes");
+        customHeaders.put("Cache-Control", "no-store");
+        customHeaders.put("Authorization", "Bearer remote-eval-token");
+
+        RemoteEvalService service = new RemoteEvalService(apiHost(), TEST_CLIENT_KEY, customHeaders);
+        try {
+            assertNotNull(service.fetch(new RequestBodyForRemoteEval()));
+        } finally {
+            service.close();
+        }
+
+        wireMock.verify(postRequestedFor(urlPathEqualTo(EVAL_PATH))
+                .withHeader("Authorization", equalTo("Bearer remote-eval-token"))
+                .withoutHeader("X-Null-Value")
+                .withoutHeader("X-Bad-Value")
+                .withoutHeader("Injected")
+                .withoutHeader("Cache-Control"));
+    }
+
+    @Test
+    @DisplayName("Verify: null custom headers are accepted and only the SDK User-Agent is added")
+    void nullCustomHeadersAreAccepted() throws Exception {
+        RemoteEvalService service = new RemoteEvalService(apiHost(), TEST_CLIENT_KEY, null);
+        try {
+            assertNotNull(service.fetch(new RequestBodyForRemoteEval()));
+        } finally {
+            service.close();
+        }
+
+        wireMock.verify(postRequestedFor(urlPathEqualTo(EVAL_PATH))
+                .withHeader("User-Agent", matching("growthbook-sdk-java/.*")));
+    }
+
     private String apiHost() {
         return "http://localhost:" + wireMock.port();
     }

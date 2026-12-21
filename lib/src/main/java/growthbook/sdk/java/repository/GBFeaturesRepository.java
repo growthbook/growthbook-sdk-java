@@ -33,6 +33,7 @@ import growthbook.sdk.java.sandbox.CacheMode;
 import growthbook.sdk.java.sandbox.GbCacheManager;
 import growthbook.sdk.java.util.DecryptionUtils;
 import growthbook.sdk.java.util.GrowthBookJsonUtils;
+import growthbook.sdk.java.util.RequestHeaderUtils;
 import growthbook.sdk.java.sse.SseEventPayloadValidator;
 import lombok.Builder;
 import lombok.Getter;
@@ -57,8 +58,6 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -595,9 +594,9 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                 : normalizeStreamingHost(streamingHost);
         this.eventsEndpoint = streamingHostOrApiHost + STREAMING_ENDPOINT_PATH + clientKey;
         this.remoteEvalEndPoint = RemoteEvalEndpoints.evalEndpoint(apiHost, clientKey);
-        this.apiHostRequestHeaders = sanitizeCustomHeaders(
+        this.apiHostRequestHeaders = RequestHeaderUtils.sanitize(
                 "apiHostRequestHeaders", apiHostRequestHeaders, SDKConstants.RESERVED_REQUEST_HEADERS);
-        this.streamingHostRequestHeaders = sanitizeCustomHeaders(
+        this.streamingHostRequestHeaders = RequestHeaderUtils.sanitize(
                 "streamingHostRequestHeaders", streamingHostRequestHeaders, SDKConstants.RESERVED_STREAMING_REQUEST_HEADERS);
         this.cacheKey = buildCacheKey(this.featuresEndpoint);
 
@@ -1128,33 +1127,6 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         return normalized;
     }
 
-    /**
-     * Drops entries the SDK cannot honor: blank names, null values, and the reserved
-     * SDK-managed header names for this request path ({@code reservedHeaders}).
-     * Only header names are ever logged — values may contain secrets.
-     */
-    private static Map<String, String> sanitizeCustomHeaders(
-            String optionName,
-            @Nullable Map<String, String> headers,
-            Set<String> reservedHeaders
-    ) {
-        if (headers == null || headers.isEmpty()) {
-            return Collections.emptyMap();
-        }
-
-        Map<String, String> sanitized = new LinkedHashMap<>();
-        for (Map.Entry<String, String> entry : headers.entrySet()) {
-            String name = entry.getKey();
-            if (name == null || name.trim().isEmpty() || entry.getValue() == null) {
-                log.warn("Ignoring {} entry with a null or blank header name or a null value.", optionName);
-            } else if (reservedHeaders.contains(name.toLowerCase(Locale.ROOT))) {
-                log.warn("Ignoring reserved header '{}' in {}; it is managed by the SDK.", name, optionName);
-            } else {
-                sanitized.put(name, entry.getValue());
-            }
-        }
-        return Collections.unmodifiableMap(sanitized);
-    }
 
     /**
      * Applies custom headers to a request. Called before SDK-managed headers are set,

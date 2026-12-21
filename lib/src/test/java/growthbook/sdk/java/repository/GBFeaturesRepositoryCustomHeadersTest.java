@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -88,6 +89,38 @@ class GBFeaturesRepositoryCustomHeadersTest {
 
         Request request = captureRequest(mockHttpClient);
         assertTrue(request.header("User-Agent").startsWith("growthbook-sdk-java/"), request.header("User-Agent"));
+        assertEquals("Bearer proxy-token", request.header("Authorization"));
+    }
+
+    @Test
+    @DisplayName("Verify: apiHostRequestHeaders entries with an invalid name or value are dropped and the features GET still succeeds")
+    void invalidHeaderEntriesAreDropped() throws Exception {
+        OkHttpClient mockHttpClient = mock(OkHttpClient.class);
+        stubFeaturesResponse(mockHttpClient);
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("X-Null-Value", null);
+        headers.put("X-Bad-Value", "secret\r\nInjected: yes");
+        headers.put("Bad Name", "value");
+        headers.put("  ", "value");
+        headers.put("Authorization", "Bearer proxy-token");
+
+        GBFeaturesRepository subject = GBFeaturesRepository.builder()
+                .apiHost("http://localhost")
+                .clientKey("sdk-abc123")
+                .refreshStrategy(FeatureRefreshStrategy.STALE_WHILE_REVALIDATE)
+                .isCacheDisabled(true)
+                .okHttpClient(mockHttpClient)
+                .apiHostRequestHeaders(headers)
+                .build();
+
+        subject.fetchFeatures();
+
+        Request request = captureRequest(mockHttpClient);
+        assertNull(request.header("X-Null-Value"));
+        assertNull(request.header("X-Bad-Value"));
+        assertNull(request.header("Injected"));
+        assertNull(request.header("Bad Name"));
         assertEquals("Bearer proxy-token", request.header("Authorization"));
     }
 
@@ -240,8 +273,7 @@ class GBFeaturesRepositoryCustomHeadersTest {
         when(mockResponseBody.string()).thenReturn(FEATURES_BODY);
     }
 
-    // The SSE client/request fields are a plain reference on this branch but an AtomicReference once
-    // main's thread-safe lifecycle changes are merged; handle both so the test survives the merge.
+    // sseHttpClient is an AtomicReference while sseRequest is a plain field; handle both.
     @SuppressWarnings("unchecked")
     private static void setInternalField(Object target, String name, Object value) throws Exception {
         Field field = GBFeaturesRepository.class.getDeclaredField(name);

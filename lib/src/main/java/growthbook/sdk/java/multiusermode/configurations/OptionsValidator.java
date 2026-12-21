@@ -4,6 +4,7 @@ import growthbook.sdk.java.constants.SDKConstants;
 import growthbook.sdk.java.exception.InvalidOptionsException;
 import growthbook.sdk.java.remoteeval.RemoteEvalOptionsValidator;
 import growthbook.sdk.java.sandbox.CacheMode;
+import growthbook.sdk.java.util.RequestHeaderUtils;
 import growthbook.sdk.java.util.StringUtils;
 
 import javax.annotation.Nullable;
@@ -166,45 +167,15 @@ public final class OptionsValidator {
             } else if (reservedHeaders.contains(name.toLowerCase(Locale.ROOT))) {
                 violations.add(optionName + " must not contain the reserved header '" + name
                         + "'; it is managed by the SDK");
-            } else if (!isValidHeaderName(name)) {
+            } else if (!RequestHeaderUtils.isValidHeaderName(name)) {
                 violations.add(optionName + " contains an invalid HTTP header name '" + name + "'");
             } else if (value == null) {
                 violations.add(optionName + " must not contain a null value for header '" + name + "'");
-            } else if (!isValidHeaderValue(value)) {
+            } else if (!RequestHeaderUtils.isValidHeaderValue(value)) {
                 // The value may hold a secret, so it is never echoed in the message.
                 violations.add(optionName + " contains an invalid value for header '" + name + "'");
             }
         }
-    }
-
-    /**
-     * @return {@code true} if every character is allowed in an HTTP header name (printable ASCII,
-     *         excluding spaces and control characters), matching what OkHttp accepts when the
-     *         request is built. Rejecting here reports the problem at start-up instead of as an
-     *         unchecked exception on the first request.
-     */
-    private static boolean isValidHeaderName(String name) {
-        for (int i = 0; i < name.length(); i++) {
-            char c = name.charAt(i);
-            if (c <= '\u0020' || c >= '\u007f') {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * @return {@code true} if every character is allowed in an HTTP header value (a horizontal tab
-     *         or printable ASCII), matching what OkHttp accepts when the request is built.
-     */
-    private static boolean isValidHeaderValue(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (c != '\t' && (c <= '\u001f' || c >= '\u007f')) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static void checkClientKey(@Nullable String clientKey, List<String> violations) {
