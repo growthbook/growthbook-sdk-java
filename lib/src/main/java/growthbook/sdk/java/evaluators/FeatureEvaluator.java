@@ -11,6 +11,7 @@ import growthbook.sdk.java.model.FeatureResult;
 import growthbook.sdk.java.model.FeatureResultSource;
 import growthbook.sdk.java.model.FeatureRule;
 import growthbook.sdk.java.multiusermode.configurations.EvaluationContext;
+import growthbook.sdk.java.multiusermode.usage.EventLoggerDispatch;
 import growthbook.sdk.java.multiusermode.usage.FeatureUsageCallbackWithUser;
 import growthbook.sdk.java.plugin.PluginRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -405,22 +406,34 @@ public class FeatureEvaluator implements IFeatureEvaluator {
         return defaultValueFeatureResult;
     }
 
+    /**
+     * Delivers a feature evaluation to the feature usage callback, the plugins and the
+     * {@code Feature Evaluated} event. Each consumer runs independently: a throwing callback cannot
+     * stop the plugins or the event logger. When tracking errors are not suppressed (the single-context
+     * {@code GrowthBook}), the callback failure is rethrown after the other consumers have run, to the
+     * caller of this method.
+     */
     private <T> void dispatchFeatureUsage(EvaluationContext context, String key, FeatureResult<T> result) {
+        RuntimeException callbackFailure = null;
         FeatureUsageCallbackWithUser featureUsageCallbackWithUser = context.getOptions().getFeatureUsageCallbackWithUser();
         if (featureUsageCallbackWithUser != null) {
             try {
                 featureUsageCallbackWithUser.onFeatureUsage(key, result, context.getUser());
             } catch (RuntimeException e) {
-                if (!context.isSuppressTrackingErrors()) {
-                    throw e;
-                }
-                log.error("Feature usage callback failed for key {}", key, e);
+                callbackFailure = e;
             }
         }
         PluginRegistry registry = context.getPluginRegistry();
         if (registry != null) {
             registry.fireFeatureEvaluated(key, result,
                     context.getUser() != null ? context.getUser().getAttributes() : null);
+        }
+        EventLoggerDispatch.fireFeatureEvaluated(context.getOptions(), key, result, context.getUser());
+        if (callbackFailure != null) {
+            if (!context.isSuppressTrackingErrors()) {
+                throw callbackFailure;
+            }
+            log.error("Feature usage callback failed for key {}", key, callbackFailure);
         }
     }
 
