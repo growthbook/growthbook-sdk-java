@@ -17,7 +17,6 @@ import growthbook.sdk.java.model.FeatureRefreshSource;
 import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import growthbook.sdk.java.repository.FeatureRefreshStrategy;
-import growthbook.sdk.java.repository.RefreshMode;
 import growthbook.sdk.java.retry.FeatureFetchRetryPolicy;
 import growthbook.sdk.java.sandbox.GbCacheManager;
 import org.junit.jupiter.api.AfterEach;
@@ -133,40 +132,31 @@ class GrowthBookClientInitialPayloadTest {
 
     @Test
     @Timeout(10)
-    @DisplayName("After a failed seeded start, a refresh that loads a fresh cached payload updates evaluation")
-    void failedSeededStart_freshCacheLoadedOnRefresh_reachesEvaluation() throws Exception {
-        // Given: the API is down, the seed turns the flag on, and a fresh shared cache turns it off.
+    @DisplayName("A failed seeded start falls back to the persisted cache and evaluation switches to it")
+    void failedSeededStart_fallsBackToCachedPayload_reachesEvaluation() throws Exception {
+        // Given: the API is down, the seed turns the flag on, and the persisted cache turns it off.
         Options options = Options.builder()
                 .apiHost("http://localhost:" + wireMock.port())
                 .clientKey("sdk-abc123")
                 .cacheManager(new FreshCacheManager("{\"features\":{\"my-flag\":{\"defaultValue\":false}}}"))
-                .backgroundFetchInterval(Duration.ofHours(1))
                 .retryPolicy(NO_DELAY_RETRY_POLICY)
                 .initialPayload("{\"features\":{\"my-flag\":{\"defaultValue\":true}}}")
                 .build();
         GrowthBookClient client = new GrowthBookClient(options);
-        CountDownLatch initialFetchFailed = new CountDownLatch(1);
         CountDownLatch cacheLoaded = new CountDownLatch(1);
         client.addFeatureRefreshListener(event -> {
-            if (event.getSource() == FeatureRefreshSource.INITIALIZATION && !event.isSuccessful()) {
-                initialFetchFailed.countDown();
-            }
-            if (event.getSource() == FeatureRefreshSource.MANUAL && event.isSuccessful()
+            if (event.getSource() == FeatureRefreshSource.INITIALIZATION && !event.isSuccessful()
                     && event.isFeaturesChanged() && event.isLoadedFromCache()) {
                 cacheLoaded.countDown();
             }
         });
 
         try {
+            // When
             assertTrue(client.initialize());
-            assertTrue(initialFetchFailed.await(5, TimeUnit.SECONDS), "seeded background fetch did not fail");
-            assertTrue(client.isOn("my-flag", UserContext.builder().build()), "seed should serve first");
 
-            // When: the cache is fresh, so the refresh skips the network and loads the cached payload.
-            client.refreshFeatures(RefreshMode.DEFAULT);
-
-            // Then: listeners hear about it and evaluation no longer serves the seed.
-            assertTrue(cacheLoaded.await(5, TimeUnit.SECONDS), "cache load was not published to listeners");
+            // Then: listeners hear about the fallback and evaluation no longer serves the seed.
+            assertTrue(cacheLoaded.await(5, TimeUnit.SECONDS), "cache fallback was not published to listeners");
             assertFalse(client.isOn("my-flag", UserContext.builder().build()),
                     "evaluation must use the cached payload, not the stale seed");
         } finally {
@@ -175,8 +165,8 @@ class GrowthBookClientInitialPayloadTest {
     }
 
     /**
-     * Shared cache that holds a payload and always reports it as just written, so a default refresh
-     * within the background fetch interval skips the network and loads it instead.
+     * Shared cache that holds a payload, standing in for one stored by an earlier live fetch, and
+     * always reports it as just written.
      */
     private static final class FreshCacheManager implements GbCacheManager {
         private final String payload;

@@ -1335,19 +1335,27 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
             long startedAtNanos
     ) throws FeatureFetchException {
         boolean hadFeatureData = this.hasFeatureData.get();
+        boolean servedSeedOnly = this.servingInitialPayloadOnly.get();
         Throwable eventError = failure.getCause() == null ? failure : failure.getCause();
         recordRefreshError(failure);
         // Whether the cached payload actually changed the held snapshot, which is not the same
         // question as whether a payload was loaded: a cache holding the same definitions as the
         // starting snapshot loads successfully while changing nothing.
         AtomicBoolean cachedFeaturesChanged = new AtomicBoolean(false);
+        if (servedSeedOnly) {
+            // The seed counts as feature data, so the shared handler would never fall back to the
+            // persisted cache; a payload stored by an earlier live fetch takes precedence over it.
+            loadCachedFeaturesIfAvailable(cachedFeaturesChanged);
+        }
         FeatureFetchFailureHandler.handle(
                 failure,
                 this::onRefreshFailed,
                 this.hasFeatureData::get,
                 () -> loadCachedFeaturesIfAvailable(cachedFeaturesChanged)
         );
-        boolean loadedFromCache = !hadFeatureData && this.hasFeatureData.get();
+        boolean loadedFromCache = servedSeedOnly
+                ? !this.servingInitialPayloadOnly.get()
+                : !hadFeatureData && this.hasFeatureData.get();
         recordRefreshFailure(loadedFromCache);
         this.featureRefreshNotifier.notifyFailure(
                 eventError,

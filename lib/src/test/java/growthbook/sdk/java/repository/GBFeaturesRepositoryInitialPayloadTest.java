@@ -213,13 +213,51 @@ class GBFeaturesRepositoryInitialPayloadTest {
     }
 
     @Test
-    @DisplayName("Seed never borrows cache freshness: after the forced initial fetch fails, a default "
-            + "refresh loads the fresh cached payload instead of keeping the seed")
-    void failedInitialFetch_defaultRefreshLoadsFreshCachedPayloadOverSeed() throws Exception {
+    @DisplayName("A failed seeded start falls back to the persisted cache: the cached payload replaces "
+            + "the seed and the failure event reports the change as loaded from cache")
+    void failedInitialFetch_loadsCachedPayloadOverSeed() throws Exception {
         // Given
         OkHttpClient httpClient = failingHttpClient();
+        GBFeaturesRepository subject = GBFeaturesRepository.builder()
+                .apiHost("http://localhost:80")
+                .clientKey("sdk-abc123")
+                .okHttpClient(httpClient)
+                .retryPolicy(NO_DELAY_RETRY_POLICY)
+                .cacheManager(new FreshTimestampCacheManager(PAYLOAD_FLAG_OFF))
+                .initialPayload(PAYLOAD_FLAG_ON)
+                .build();
+        AtomicReference<FeatureRefreshEvent> failure = new AtomicReference<>();
+        CountDownLatch initialFetchFailed = new CountDownLatch(1);
+        subject.addFeatureRefreshListener(event -> {
+            if (event.getSource() == FeatureRefreshSource.INITIALIZATION && !event.isSuccessful()) {
+                failure.set(event);
+                initialFetchFailed.countDown();
+            }
+        });
+
+        // When
+        subject.initialize();
+        assertTrue(initialFetchFailed.await(5, TimeUnit.SECONDS), "forced initial fetch did not fail");
+
+        // Then
+        assertEquals("{\"my-flag\":{\"defaultValue\":false}}", subject.getFeaturesJson());
+        assertTrue(failure.get().isLoadedFromCache());
+        assertTrue(failure.get().isFeaturesChanged());
+        assertEquals(0L, subject.getLastSuccessfulFetchAtMillis());
+        verify(httpClient, times(1)).newCall(any());
+
+        subject.shutdown();
+    }
+
+    @Test
+    @DisplayName("Seed never borrows cache freshness: while only the seed is held, a default refresh "
+            + "loads the fresh cached payload without a network call")
+    void seedOnly_defaultRefreshLoadsFreshCachedPayloadWithoutNetwork() throws Exception {
+        // Given: the startup refresh is held on a scheduler that never runs it.
+        OkHttpClient httpClient = failingHttpClient();
         GBFeaturesRepository subject = seededRepositoryWithFreshCache(httpClient, PAYLOAD_FLAG_OFF);
-        awaitFailedInitialFetch(subject);
+        installScheduler(subject, mock(ScheduledExecutorService.class));
+        subject.initialize();
         assertEquals("{\"my-flag\":{\"defaultValue\":true}}", subject.getFeaturesJson());
 
         // When
@@ -227,7 +265,7 @@ class GBFeaturesRepositoryInitialPayloadTest {
 
         // Then
         assertEquals("{\"my-flag\":{\"defaultValue\":false}}", subject.getFeaturesJson());
-        verify(httpClient, times(1)).newCall(any());
+        verify(httpClient, never()).newCall(any());
 
         subject.shutdown();
     }

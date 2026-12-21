@@ -228,6 +228,9 @@ Semantics:
 - **Offline:** with a seeded payload and an unreachable API, `initialize()` returns `true` and
   evaluations work from the snapshot. The fetch failure is still reported to listeners/metrics
   (`onRefresh` with `isSuccessful() == false`); it does not abort startup because feature data is available.
+- **Persisted cache wins over the payload:** the payload carries no freshness of its own. When a cache
+  manager holds a payload stored by an earlier live fetch, a failed fetch, or a refresh skipped because
+  that cache is fresh, loads it in place of the payload.
 - **Reporting:** seeding is published as a distinct `FeatureRefreshEvent` with source
   `FeatureRefreshSource.INITIAL_PAYLOAD` and `isLoadedFromCache() == true`, so it is never mistaken for a
   successful network refresh. The seed does not write to the file cache and does not advance the
