@@ -1,5 +1,6 @@
 package growthbook.sdk.java.multiusermode.configurations;
 
+import growthbook.sdk.java.callback.ExperimentResultSink;
 import growthbook.sdk.java.model.FeatureResult;
 import growthbook.sdk.java.multiusermode.ExperimentTracker;
 import growthbook.sdk.java.plugin.PluginRegistry;
@@ -66,6 +67,17 @@ public class EvaluationContext {
      * propagates and the exposure is not retried.
      */
     private boolean suppressTrackingErrors;
+
+    /**
+     * When non-null, every experiment evaluated through this context by a feature rule is reported
+     * here so the owning facade can accumulate results for {@code getAllResults()}. Null when no
+     * facade is collecting results. Excluded from equals/hashCode/toString: lambdas have identity
+     * equality.
+     */
+    @Nullable
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private ExperimentResultSink experimentResultSink;
 
     public EvaluationContext(GlobalContext global, UserContext user, StackContext stack, Options options) {
         this.global = global;
