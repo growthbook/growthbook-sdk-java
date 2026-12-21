@@ -1,5 +1,7 @@
 package growthbook.sdk.java.util;
 
+import com.google.gson.ExclusionStrategy;
+import com.google.gson.FieldAttributes;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -12,10 +14,13 @@ import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * <b>INTERNAL:</b> shapes the feature-endpoint payload for the read-only accessors on the SDK
@@ -41,6 +46,33 @@ public final class PayloadUtils {
             {"encryptedContextualBandits", "contextualBandits"},
             {"encryptedExperiments", "experiments"},
     };
+
+    /**
+     * Rule fields that hold caller-typed values. {@link #copyFeatures} restores them from the original
+     * rule, so they are left out of the structural copy: such a value may be one the SDK's Gson cannot
+     * serialize, such as {@code Double.NaN}.
+     */
+    private static final Set<String> CALLER_TYPED_RULE_FIELDS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList("force", "variations", "contextualVariations", "tracks")));
+
+    /**
+     * The SDK's Gson, configured to skip {@link #CALLER_TYPED_RULE_FIELDS} when serializing a
+     * {@link FeatureRule}. Used only to copy the structure of a feature.
+     */
+    private static final Gson STRUCTURE_GSON = GrowthBookJsonUtils.getInstance().gson.newBuilder()
+            .setExclusionStrategies(new ExclusionStrategy() {
+                @Override
+                public boolean shouldSkipField(FieldAttributes field) {
+                    return field.getDeclaringClass() == FeatureRule.class
+                            && CALLER_TYPED_RULE_FIELDS.contains(field.getName());
+                }
+
+                @Override
+                public boolean shouldSkipClass(Class<?> clazz) {
+                    return false;
+                }
+            })
+            .create();
 
     private PayloadUtils() {
     }
@@ -135,10 +167,11 @@ public final class PayloadUtils {
     /**
      * Deep-copies a feature map so a caller of a read-only accessor cannot mutate the SDK's live
      * feature definitions (e.g. by clearing a rule list) and change later evaluations. Each
-     * {@link Feature} is round-tripped through the SDK's Gson for structural isolation, then each
-     * rule's caller-typed values ({@code force}, {@code variations}, {@code contextualVariations},
-     * {@code tracks}) are restored from the original so the JSON round-trip does not renumber an
-     * {@code Integer} to a {@code Long} or turn an object into a map. (A feature's {@code defaultValue}
+     * {@link Feature}'s structure is round-tripped through the SDK's Gson for isolation, leaving out
+     * each rule's caller-typed values ({@code force}, {@code variations}, {@code contextualVariations},
+     * {@code tracks}); those are then restored from the original. So the copy does not renumber an
+     * {@code Integer} to a {@code Long} or turn an object into a map, and a value Gson cannot
+     * serialize, such as {@code Double.NaN}, does not make the copy fail. (A feature's {@code defaultValue}
      * is final and only ever set by Gson, so it is already normalized and round-trips unchanged.)
      *
      * @param features the live feature map; may be {@code null}
@@ -157,7 +190,7 @@ public final class PayloadUtils {
                 copy.put(entry.getKey(), null);
                 continue;
             }
-            Feature<?> featureCopy = gson.fromJson(gson.toJsonTree(original), Feature.class);
+            Feature<?> featureCopy = gson.fromJson(STRUCTURE_GSON.toJsonTree(original), Feature.class);
             restoreRuleValueTypes(original.getRules(), featureCopy.getRules());
             copy.put(entry.getKey(), featureCopy);
         }
