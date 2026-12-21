@@ -55,6 +55,9 @@ class GBFeaturesRepositoryInitialPayloadTest {
     private static final String PAYLOAD_FLAG_OFF =
             "{\"features\":{\"my-flag\":{\"defaultValue\":false}},\"savedGroups\":{}}";
 
+    private static final String PAYLOAD_LIVE =
+            "{\"features\":{\"live-flag\":{\"defaultValue\":true}},\"savedGroups\":{}}";
+
     @Test
     @DisplayName("Offline start: seeds features from the inline payload without a network call")
     void offlineStart_seedsFeaturesFromInitialPayload() throws FeatureFetchException {
@@ -250,6 +253,39 @@ class GBFeaturesRepositoryInitialPayloadTest {
     }
 
     @Test
+    @DisplayName("A cache fallback that finishes after a concurrent live refresh does not overwrite the live features")
+    void cacheFallbackSupersededByLiveRefresh_keepsLiveFeatures() throws Exception {
+        // Given: the first fetch fails, the second returns live features; the startup task is held.
+        OkHttpClient httpClient = mock(OkHttpClient.class);
+        Call call = mock(Call.class);
+        when(call.execute())
+                .thenThrow(new IOException("simulated offline"))
+                .thenReturn(jsonResponse(PAYLOAD_LIVE));
+        when(httpClient.newCall(any())).thenReturn(call);
+        LiveRefreshDuringReadCacheManager cache = new LiveRefreshDuringReadCacheManager(PAYLOAD_FLAG_OFF);
+        GBFeaturesRepository subject = GBFeaturesRepository.builder()
+                .apiHost("http://localhost:80")
+                .clientKey("sdk-abc123")
+                .okHttpClient(httpClient)
+                .retryPolicy(NO_DELAY_RETRY_POLICY)
+                .cacheManager(cache)
+                .initialPayload(PAYLOAD_FLAG_ON)
+                .build();
+        cache.repository = subject;
+        installScheduler(subject, mock(ScheduledExecutorService.class));
+        subject.initialize();
+
+        // When: the fetch fails and, while the fallback reads the cache, a live refresh succeeds.
+        subject.refreshFeatures(RefreshMode.FORCE);
+
+        // Then
+        assertEquals("{\"live-flag\":{\"defaultValue\":true}}", subject.getFeaturesJson());
+        verify(httpClient, times(2)).newCall(any());
+
+        subject.shutdown();
+    }
+
+    @Test
     @DisplayName("Seed never borrows cache freshness: while only the seed is held, a default refresh "
             + "loads the fresh cached payload without a network call")
     void seedOnly_defaultRefreshLoadsFreshCachedPayloadWithoutNetwork() throws Exception {
@@ -413,13 +449,7 @@ class GBFeaturesRepositoryInitialPayloadTest {
     private static OkHttpClient mockHttpClient(final String serializedBody) throws IOException {
         OkHttpClient okHttpClient = mock(OkHttpClient.class);
         Call remoteCall = mock(Call.class);
-        Response response = new Response.Builder()
-                .request(new Request.Builder().url("http://url.com").build())
-                .protocol(Protocol.HTTP_1_1)
-                .code(200).message("").body(
-                        ResponseBody.create(serializedBody, MediaType.parse("application/json")))
-                .build();
-        when(remoteCall.execute()).thenReturn(response);
+        when(remoteCall.execute()).thenReturn(jsonResponse(serializedBody));
         when(okHttpClient.newCall(any())).thenReturn(remoteCall);
         return okHttpClient;
     }
@@ -450,6 +480,55 @@ class GBFeaturesRepositoryInitialPayloadTest {
         @Override
         public Long getLastUpdatedMillis(String key) {
             return System.currentTimeMillis();
+        }
+    }
+
+    private static Response jsonResponse(String serializedBody) {
+        return new Response.Builder()
+                .request(new Request.Builder().url("http://url.com").build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200).message("").body(
+                        ResponseBody.create(serializedBody, MediaType.parse("application/json")))
+                .build();
+    }
+
+    /**
+     * Cache whose read lets a live refresh complete before it returns, reproducing a successful
+     * refresh that lands while a fallback is reading the cache.
+     */
+    private static final class LiveRefreshDuringReadCacheManager implements GbCacheManager {
+        private final String payload;
+        private GBFeaturesRepository repository;
+        private boolean liveRefreshDone;
+
+        LiveRefreshDuringReadCacheManager(String payload) {
+            this.payload = payload;
+        }
+
+        @Override
+        public void saveContent(String key, String data) {
+        }
+
+        @Override
+        public String loadCache(String key) {
+            if (!liveRefreshDone) {
+                liveRefreshDone = true;
+                try {
+                    repository.refreshFeatures(RefreshMode.FORCE);
+                } catch (FeatureFetchException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            return payload;
+        }
+
+        @Override
+        public void clearCache() {
+        }
+
+        @Override
+        public Long getLastUpdatedMillis(String key) {
+            return null;
         }
     }
 }

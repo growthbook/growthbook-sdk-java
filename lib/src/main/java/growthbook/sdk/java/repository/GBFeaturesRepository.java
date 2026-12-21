@@ -189,11 +189,14 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     private final AtomicBoolean hasFeatureData = new AtomicBoolean(false);
 
     /**
-     * Whether the held snapshot is still the inline bootstrap payload. The seed carries no freshness
-     * of its own, so while this is {@code true} a fresh persisted-cache timestamp must not let a
-     * refresh skip both the network and loading that cached payload.
+     * The snapshot built from the inline bootstrap payload, or {@code null} when none was seeded.
+     * While it is still the held snapshot (compared by reference), only the seed is being served. The
+     * seed carries no freshness of its own, so a fresh persisted-cache timestamp must not let a
+     * refresh skip both the network and loading that cached payload, and a failed fetch falls back to
+     * the persisted cache.
      */
-    private final AtomicBoolean servingInitialPayloadOnly = new AtomicBoolean(false);
+    @Nullable
+    private volatile FeatureSnapshot initialPayloadSnapshot;
 
     /**
      * Seconds after that cache is expired.
@@ -1212,13 +1215,18 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         return now >= this.expiresAt.get();
     }
 
+    private boolean isServingInitialPayloadOnly() {
+        FeatureSnapshot seedSnapshot = this.initialPayloadSnapshot;
+        return seedSnapshot != null && this.snapshot.get() == seedSnapshot;
+    }
+
     private boolean shouldSkipRefresh(RefreshMode refreshMode, FeatureRefreshSource source) {
         return FeatureRefreshCacheFreshness.shouldSkipRefresh(
                 refreshMode == RefreshMode.FORCE,
                 this.backgroundFetchInterval,
                 this.lastSuccessfulFetchAtMillis::get,
                 () -> FeatureRefreshCacheFreshness.timestampMillisOrUnknown(readCacheLastUpdatedMillis()),
-                () -> this.hasFeatureData.get() && !this.servingInitialPayloadOnly.get(),
+                () -> this.hasFeatureData.get() && !isServingInitialPayloadOnly(),
                 () -> loadCachedFeaturesForSkippedRefresh(source)
         );
     }
@@ -1334,28 +1342,27 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
             FeatureRefreshSource source,
             long startedAtNanos
     ) throws FeatureFetchException {
-        boolean hadFeatureData = this.hasFeatureData.get();
-        boolean servedSeedOnly = this.servingInitialPayloadOnly.get();
+        FeatureSnapshot seedSnapshot = this.initialPayloadSnapshot;
+        boolean servedSeedOnly = seedSnapshot != null && this.snapshot.get() == seedSnapshot;
         Throwable eventError = failure.getCause() == null ? failure : failure.getCause();
         recordRefreshError(failure);
         // Whether the cached payload actually changed the held snapshot, which is not the same
         // question as whether a payload was loaded: a cache holding the same definitions as the
         // starting snapshot loads successfully while changing nothing.
         AtomicBoolean cachedFeaturesChanged = new AtomicBoolean(false);
+        AtomicBoolean cachedPayloadApplied = new AtomicBoolean(false);
         if (servedSeedOnly) {
             // The seed counts as feature data, so the shared handler would never fall back to the
             // persisted cache; a payload stored by an earlier live fetch takes precedence over it.
-            loadCachedFeaturesIfAvailable(cachedFeaturesChanged);
+            loadCachedFeaturesIfAvailable(cachedFeaturesChanged, cachedPayloadApplied, seedSnapshot);
         }
         FeatureFetchFailureHandler.handle(
                 failure,
                 this::onRefreshFailed,
                 this.hasFeatureData::get,
-                () -> loadCachedFeaturesIfAvailable(cachedFeaturesChanged)
+                () -> loadCachedFeaturesIfAvailable(cachedFeaturesChanged, cachedPayloadApplied, null)
         );
-        boolean loadedFromCache = servedSeedOnly
-                ? !this.servingInitialPayloadOnly.get()
-                : !hadFeatureData && this.hasFeatureData.get();
+        boolean loadedFromCache = cachedPayloadApplied.get();
         recordRefreshFailure(loadedFromCache);
         this.featureRefreshNotifier.notifyFailure(
                 eventError,
@@ -1401,17 +1408,39 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
      * @return whether feature data is available after the attempt
      */
     private boolean loadCachedFeaturesIfAvailable(AtomicBoolean featuresChangedOut) {
+        return loadCachedFeaturesIfAvailable(featuresChangedOut, new AtomicBoolean(), null);
+    }
+
+    /**
+     * Loads the cached payload when one is available, unless the held snapshot changed while the
+     * cache was being read: a cache load is a fallback, so a concurrent successful refresh must win
+     * over the older cached payload.
+     *
+     * @param featuresChangedOut see {@link #loadCachedFeaturesIfAvailable(AtomicBoolean)}
+     * @param appliedOut         set to {@code true} when the cached payload replaced the held snapshot
+     * @param expected           the snapshot the cached payload may replace; {@code null} means the
+     *                           snapshot held when the cache read starts
+     * @return whether feature data is available after the attempt
+     */
+    private boolean loadCachedFeaturesIfAvailable(
+            AtomicBoolean featuresChangedOut,
+            AtomicBoolean appliedOut,
+            @Nullable FeatureSnapshot expected
+    ) {
         GbCacheManager manager = this.cacheManager.get();
         if (this.isCacheDisabled || manager == null) {
             return false;
         }
 
         try {
+            FeatureSnapshot replaceable = expected == null ? this.snapshot.get() : expected;
             String cachedData = loadCachedPayload(manager);
             if (cachedData == null || cachedData.trim().isEmpty()) {
                 return false;
             }
-            featuresChangedOut.set(onResponseJson(cachedData, true));
+            PayloadApplication application = applyPayloadIfCurrent(extractPayload(cachedData), true, replaceable);
+            appliedOut.compareAndSet(false, application != PayloadApplication.SUPERSEDED);
+            featuresChangedOut.set(application == PayloadApplication.CHANGED);
             return this.hasFeatureData.get();
         } catch (Exception cacheException) {
             log.warn("Failed to load cached features.", cacheException);
@@ -1477,7 +1506,7 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         }
         long startedAtNanos = System.nanoTime();
         boolean featuresChanged = onResponseJson(this.initialPayload, true);
-        this.servingInitialPayloadOnly.set(true);
+        this.initialPayloadSnapshot = this.snapshot.get();
         this.featureRefreshNotifier.notifySuccess(
                 FeatureRefreshSource.INITIAL_PAYLOAD,
                 featuresChanged,
@@ -1492,21 +1521,25 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
      * @param responseJsonString JSON response object
      */
     private boolean onResponseJson(String responseJsonString, boolean isFromCache) throws FeatureFetchException {
+        RefreshedPayload payload = extractPayload(responseJsonString);
+
+        // Cache only a response we successfully parsed and extracted, so a bad body
+        // (empty, "null", malformed, or missing features) can't overwrite a good
+        // cached payload that the startup fallback relies on.
+        if (!isFromCache) {
+            saveToCacheQuietly(responseJsonString);
+        }
+
+        return applyPayload(payload, isFromCache);
+    }
+
+    private RefreshedPayload extractPayload(String responseJsonString) throws FeatureFetchException {
         try {
             JsonObject jsonObject = parseResponse(responseJsonString);
 
-            RefreshedPayload payload = this.decryptionKey != null
+            return this.decryptionKey != null
                     ? extractEncryptedPayload(jsonObject)
                     : extractUnencryptedPayload(jsonObject);
-
-            // Cache only a response we successfully parsed and extracted, so a bad body
-            // (empty, "null", malformed, or missing features) can't overwrite a good
-            // cached payload that the startup fallback relies on.
-            if (!isFromCache) {
-                saveToCacheQuietly(responseJsonString);
-            }
-
-            return applyPayload(payload, isFromCache);
         } catch (DecryptionUtils.DecryptionException e) {
             log.error("FeatureFetchException: UNKNOWN feature fetch error code {}",
                     e.getMessage(), e);
@@ -1652,7 +1685,22 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
      * @return {@code true} when the payload differs from the previously held snapshot
      */
     private boolean applyPayload(RefreshedPayload payload, boolean isFromCache) {
-        FeatureSnapshot previous = this.snapshot.get();
+        return applyPayloadIfCurrent(payload, isFromCache, null) == PayloadApplication.CHANGED;
+    }
+
+    /**
+     * Stores {@code payload} as the held snapshot.
+     *
+     * @param expected when non-null, the payload is stored only if the held snapshot is still this
+     *                 one; otherwise nothing changes and {@link PayloadApplication#SUPERSEDED} is
+     *                 returned
+     */
+    private PayloadApplication applyPayloadIfCurrent(
+            RefreshedPayload payload,
+            boolean isFromCache,
+            @Nullable FeatureSnapshot expected
+    ) {
+        FeatureSnapshot previous = expected == null ? this.snapshot.get() : expected;
         boolean featuresChanged = !Objects.equals(previous.getFeaturesJson(), payload.features)
                 || !Objects.equals(previous.getSavedGroupsJson(), payload.savedGroups);
 
@@ -1660,14 +1708,18 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         JsonObject newSaved = TransformationUtil.transformSavedGroups(payload.savedGroups);
         // One atomic swap: readers never see this payload's features paired
         // with a previous payload's saved groups (or vice versa).
-        this.snapshot.set(new FeatureSnapshot(
+        FeatureSnapshot next = new FeatureSnapshot(
                 payload.features,
                 payload.savedGroups,
                 newParsed == null ? Collections.emptyMap() : newParsed,
                 newSaved == null ? new JsonObject() : newSaved
-        ));
+        );
+        if (expected == null) {
+            this.snapshot.set(next);
+        } else if (!this.snapshot.compareAndSet(expected, next)) {
+            return PayloadApplication.SUPERSEDED;
+        }
         this.hasFeatureData.set(true);
-        this.servingInitialPayloadOnly.set(false);
 
         if (!isFromCache) {
             this.lastSuccessfulFetchAtMillis.set(System.currentTimeMillis());
@@ -1675,7 +1727,15 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
         }
         // bump TTL only after successful processing
         this.refreshExpiresAt();
-        return featuresChanged;
+        return featuresChanged ? PayloadApplication.CHANGED : PayloadApplication.UNCHANGED;
+    }
+
+    /** Outcome of storing a payload as the held snapshot. */
+    private enum PayloadApplication {
+        CHANGED,
+        UNCHANGED,
+        /** Not stored: the held snapshot changed after the caller read it. */
+        SUPERSEDED
     }
 
     /**
