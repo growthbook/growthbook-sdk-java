@@ -2,6 +2,7 @@ package growthbook.sdk.java.repository.internal;
 
 import lombok.extern.slf4j.Slf4j;
 
+import javax.annotation.Nullable;
 import java.time.Clock;
 import java.util.Objects;
 import java.util.concurrent.Executors;
@@ -9,7 +10,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -36,7 +36,9 @@ public final class RefreshPoller {
     private final Poll poll;
     private final Clock clock;
     private final AtomicBoolean polling = new AtomicBoolean();
-    private final AtomicReference<ScheduledExecutorService> scheduler = new AtomicReference<>();
+    @Nullable
+    private ScheduledExecutorService scheduler;
+    private boolean stopped;
     private volatile Supplier<ScheduledExecutorService> schedulerFactory =
             () -> Executors.newSingleThreadScheduledExecutor(POLL_THREADS);
 
@@ -53,21 +55,25 @@ public final class RefreshPoller {
     }
 
     /**
-     * Starts polling once; later calls are ignored.
+     * Starts polling once; later calls, and any call after {@link #stop()}, are ignored.
      */
-    public void start(long delaySeconds) {
-        ScheduledExecutorService created = schedulerFactory.get();
-        if (!scheduler.compareAndSet(null, created)) {
-            created.shutdown();
+    public synchronized void start(long delaySeconds) {
+        if (stopped || scheduler != null) {
             return;
         }
-        created.scheduleWithFixedDelay(this::pollOnce, delaySeconds, delaySeconds, TimeUnit.SECONDS);
+        scheduler = schedulerFactory.get();
+        scheduler.scheduleWithFixedDelay(this::pollOnce, delaySeconds, delaySeconds, TimeUnit.SECONDS);
     }
 
-    public void stop() {
-        ScheduledExecutorService current = scheduler.getAndSet(null);
-        if (current != null) {
-            current.shutdown();
+    /**
+     * Stops polling for good, also when it has not started yet: a repository can be shut down
+     * while it is still initializing.
+     */
+    public synchronized void stop() {
+        stopped = true;
+        if (scheduler != null) {
+            scheduler.shutdown();
+            scheduler = null;
             log.info("Polling scheduler shut down");
         }
     }
