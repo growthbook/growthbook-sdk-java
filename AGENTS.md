@@ -169,15 +169,19 @@ needed only to run tests goes in `testRuntimeOnly` (see `ehcache` in `growthbook
   `assertThrows` with the exact exception per invalid input (null, zero/negative, empty, boundary),
   plus the absent-data path.
 - Deterministic by construction — no `Thread.sleep`, no real time. Inject `Clock`/`Ticker` test
-  doubles and advance them explicitly; keep doubles as `private static final` classes at the bottom
-  of the test class.
+  doubles and advance them explicitly. Shared doubles (`TestClock`, `InMemoryCacheManager`,
+  `RecordingRefreshListener`, …) live in `testhelpers`; keep one-off doubles as
+  `private static final` classes at the bottom of the test class.
+- A test lives in the package of the class it tests.
+- Every `GbCacheManager` implementation extends `GbCacheManagerContractTest` (`lib`'s test fixtures,
+  not published), and every features repository extends `FeaturesRepositoryContractTest`.
 - No real network in unit tests — WireMock.
 - Spec fixtures live in `lib/src/test/resources/test-cases.json` (shared GrowthBook conformance cases).
 
-**Style.** The cache adapter tests (`CaffeineGbCacheManagerTest`, `JCacheGbCacheManagerTest`) and
-`OptionsValidatorTest` use `@DisplayName("Verify: <observable behavior>")`, behavior-sentence method
-names, and `// Given` / `// When` / `// Then` bodies. Most of `lib`'s older tests do not. Prefer this
-style for new test classes; when editing an existing class, match that file.
+**Style.** Tests use a plain behavior sentence in `@DisplayName` (no `Verify:` prefix),
+package-private methods named after the behavior, and `// Given` / `// When` / `// Then` bodies — see
+`CaffeineGbCacheManagerTest` and `OptionsValidatorTest`. A few older classes do not; when editing one
+of them, match that file.
 
 ## Comments
 

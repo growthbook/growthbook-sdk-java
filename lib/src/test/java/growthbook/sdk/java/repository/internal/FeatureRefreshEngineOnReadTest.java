@@ -1,25 +1,23 @@
 package growthbook.sdk.java.repository.internal;
 
 import growthbook.sdk.java.callback.FeatureRefreshCallback;
+import growthbook.sdk.java.testhelpers.InMemoryCacheManager;
+import growthbook.sdk.java.testhelpers.RecordingRefreshCallback;
+import growthbook.sdk.java.testhelpers.RecordingRefreshListener;
+import growthbook.sdk.java.testhelpers.TestClock;
 import growthbook.sdk.java.exception.FeatureFetchException;
-import growthbook.sdk.java.listener.FeatureRefreshListener;
-import growthbook.sdk.java.model.FeatureRefreshEvent;
 import growthbook.sdk.java.model.FeatureRefreshSource;
 import growthbook.sdk.java.repository.FeatureRefreshStrategy;
 import growthbook.sdk.java.repository.FeatureSnapshot;
 import growthbook.sdk.java.repository.RefreshMode;
 import growthbook.sdk.java.retry.FeatureFetchRetryPolicy;
-import growthbook.sdk.java.sandbox.GbCacheManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -46,9 +44,9 @@ class FeatureRefreshEngineOnReadTest {
     private static final String NEWER_BODY = "{\"features\":" + NEWER_FEATURES_JSON + "}";
 
     private final FakeTransport transport = new FakeTransport();
-    private final FakeCacheManager cacheManager = new FakeCacheManager();
-    private final MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
-    private final RecordingListener listener = new RecordingListener();
+    private final InMemoryCacheManager cacheManager = new InMemoryCacheManager();
+    private final TestClock clock = new TestClock(Instant.parse("2026-01-01T00:00:00Z"));
+    private final RecordingRefreshListener listener = new RecordingRefreshListener();
 
     @Test
     @DisplayName("Does not refresh on read before the TTL expired")
@@ -208,8 +206,8 @@ class FeatureRefreshEngineOnReadTest {
     void keepsSnapshotCacheAndCallbacksOnNewerFeatures() {
         // Given
         FeatureRefreshEngine engine = engine();
-        List<String> callbackFeatures = new ArrayList<>();
-        engine.addCallback(new RecordingCallback(callbackFeatures));
+        RecordingRefreshCallback callback = new RecordingRefreshCallback();
+        engine.addCallback(callback);
         clock.advance(Duration.ofSeconds(TTL_SECONDS));
         transport.respond(ok(NEWER_BODY, null));
         transport.respond(ok(BODY, null));
@@ -222,7 +220,8 @@ class FeatureRefreshEngineOnReadTest {
         assertEquals(2, transport.requestUrls.size());
         assertEquals(NEWER_FEATURES_JSON, engine.snapshot().getFeaturesJson());
         assertEquals(NEWER_BODY, cacheManager.store.get(ENDPOINTS.cacheKey()));
-        assertEquals(Arrays.asList(NEWER_FEATURES_JSON, NEWER_FEATURES_JSON), callbackFeatures);
+        assertEquals(Arrays.asList(NEWER_FEATURES_JSON, NEWER_FEATURES_JSON), callback.refreshes);
+        assertTrue(callback.errors.isEmpty());
         assertTrue(listener.events.get(0).isFeaturesChanged());
         assertTrue(listener.events.get(1).isSuccessful());
         assertFalse(listener.events.get(1).isFeaturesChanged());
@@ -314,54 +313,6 @@ class FeatureRefreshEngineOnReadTest {
         }
     }
 
-    private static final class FakeCacheManager implements GbCacheManager {
-        private final Map<String, String> store = new HashMap<>();
-        private int saveCount;
-
-        @Override
-        public void saveContent(String key, String data) {
-            saveCount++;
-            store.put(key, data);
-        }
-
-        @Override
-        public String loadCache(String key) {
-            return store.get(key);
-        }
-
-        @Override
-        public void clearCache() {
-            store.clear();
-        }
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant now;
-
-        MutableClock(Instant start) {
-            this.now = start;
-        }
-
-        void advance(Duration duration) {
-            now = now.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
-    }
-
     /**
      * Reads features whenever it is called, a bounded number of times so a regression fails the
      * test instead of overflowing the stack.
@@ -389,33 +340,6 @@ class FeatureRefreshEngineOnReadTest {
             if (reads++ < MAX_READS) {
                 engine.refreshIfExpiredOnRead();
             }
-        }
-    }
-
-    private static final class RecordingCallback implements FeatureRefreshCallback {
-        private final List<String> features;
-
-        RecordingCallback(List<String> features) {
-            this.features = features;
-        }
-
-        @Override
-        public void onRefresh(String featuresJson) {
-            features.add(featuresJson);
-        }
-
-        @Override
-        public void onError(Throwable throwable) {
-            throw new AssertionError(throwable);
-        }
-    }
-
-    private static final class RecordingListener implements FeatureRefreshListener {
-        private final List<FeatureRefreshEvent> events = new ArrayList<>();
-
-        @Override
-        public void onRefresh(FeatureRefreshEvent event) {
-            events.add(event);
         }
     }
 }

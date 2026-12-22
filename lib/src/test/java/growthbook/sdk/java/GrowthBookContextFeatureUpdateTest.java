@@ -43,7 +43,7 @@ class GrowthBookContextFeatureUpdateTest {
     }
 
     @Test
-    @DisplayName("Verify: features set with setFeaturesJson after construction are evaluated")
+    @DisplayName("Features set with setFeaturesJson after construction are evaluated")
     void setFeaturesJsonIsSeen() {
         // Given
         GBContext context = GBContext.builder().featuresJson(flag(false)).build();
@@ -58,7 +58,7 @@ class GrowthBookContextFeatureUpdateTest {
     }
 
     @Test
-    @DisplayName("Verify: features set with setFeatures after construction are evaluated")
+    @DisplayName("Features set with setFeatures after construction are evaluated")
     void setFeaturesIsSeen() {
         // Given
         GBContext context = GBContext.builder().featuresJson(flag(false)).build();
@@ -73,7 +73,7 @@ class GrowthBookContextFeatureUpdateTest {
     }
 
     @Test
-    @DisplayName("Verify: a feature removed from the context becomes unknown")
+    @DisplayName("A feature removed from the context becomes unknown")
     void removedFeatureBecomesUnknown() {
         // Given
         GBContext context = GBContext.builder().featuresJson(flag(true)).build();
@@ -89,7 +89,7 @@ class GrowthBookContextFeatureUpdateTest {
     }
 
     @Test
-    @DisplayName("Verify: saved groups set after construction are used by conditions")
+    @DisplayName("Saved groups set after construction are used by conditions")
     void setSavedGroupsIsSeen() {
         // Given
         String features = "{\"" + FLAG + "\":{\"defaultValue\":false,\"rules\":["
@@ -110,7 +110,7 @@ class GrowthBookContextFeatureUpdateTest {
     }
 
     @Test
-    @DisplayName("Verify: with remote evaluation, context features do not replace the remote result")
+    @DisplayName("With remote evaluation, context features do not replace the remote result")
     void remoteEvalKeepsRemoteFeatures() {
         // Given
         server.stubFor(post(urlPathEqualTo("/api/eval/sdk-test"))

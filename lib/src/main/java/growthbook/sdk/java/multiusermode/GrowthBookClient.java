@@ -46,6 +46,7 @@ import com.google.gson.JsonObject;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -80,6 +81,7 @@ import java.util.function.Supplier;
 public class GrowthBookClient {
 
     private final Options options;
+    private final Clock clock;
     private final ClientCore core;
     private final DiagnosticsProvider diagnosticsProvider;
     private final ManagedListenerExecutor listenerExecutor;
@@ -122,7 +124,16 @@ public class GrowthBookClient {
      * @param opts client options; null falls back to default options
      */
     public GrowthBookClient(Options opts) {
-        this(opts, null);
+        this(opts, Clock.systemUTC(), null, null);
+    }
+
+    /**
+     * Test seam.
+     *
+     * @param clock time source for diagnostics and initialization-error timestamps
+     */
+    GrowthBookClient(Options opts, Clock clock) {
+        this(opts, clock, null, null);
     }
 
     /**
@@ -133,7 +144,7 @@ public class GrowthBookClient {
      *                               a sticky bucket store call times out; null for the timer thread
      */
     GrowthBookClient(Options opts, @Nullable ScheduledExecutorService stickyTimeoutScheduler) {
-        this(opts, stickyTimeoutScheduler, null);
+        this(opts, Clock.systemUTC(), stickyTimeoutScheduler, null);
     }
 
     /**
@@ -147,7 +158,15 @@ public class GrowthBookClient {
     GrowthBookClient(Options opts,
                      @Nullable ScheduledExecutorService stickyTimeoutScheduler,
                      @Nullable ExecutorService ownedAsyncExecutor) {
+        this(opts, Clock.systemUTC(), stickyTimeoutScheduler, ownedAsyncExecutor);
+    }
+
+    private GrowthBookClient(Options opts,
+                             Clock clock,
+                             @Nullable ScheduledExecutorService stickyTimeoutScheduler,
+                             @Nullable ExecutorService ownedAsyncExecutor) {
         this.options = opts == null ? Options.builder().build() : opts;
+        this.clock = clock;
 
         this.globalContextManager = new GlobalContextManager(this.options);
         this.listenerExecutor = ManagedListenerExecutor.resolve(this.options.getFeatureRefreshListenerExecutor());
@@ -158,7 +177,7 @@ public class GrowthBookClient {
                 this::registerRefreshHandlers,
                 this.globalContextManager::initialize
         );
-        this.diagnosticsProvider = new GrowthBookClientDiagnosticsProvider(this.options, clientStateView());
+        this.diagnosticsProvider = new GrowthBookClientDiagnosticsProvider(this.options, clientStateView(), clock);
 
         Executor configuredExecutor = this.options.getAsyncExecutor();
         if (configuredExecutor == null) {
@@ -382,7 +401,7 @@ public class GrowthBookClient {
 
     private void recordInitializationFailure(Throwable error) {
         this.lastInitializationError.set(error);
-        this.lastInitializationErrorAtMillis.set(System.currentTimeMillis());
+        this.lastInitializationErrorAtMillis.set(this.clock.millis());
     }
 
     /**

@@ -44,7 +44,7 @@ class GBFeaturesRepositoryRefreshingTest {
             "}";
 
     @Test
-    @DisplayName("Verify: a polling tick after the TTL elapses triggers exactly one background refresh")
+    @DisplayName("A polling tick after the TTL elapses triggers exactly one background refresh")
     void pollingTickAfterTtlTriggersOneRefresh() throws IOException, FeatureFetchException {
         // Given an initialized SWR repository whose background polling is driven manually
         OkHttpClient client = mockHttpClient(FAKE_RESPONSE_JSON);
@@ -64,7 +64,7 @@ class GBFeaturesRepositoryRefreshingTest {
     }
 
     @Test
-    @DisplayName("Verify: no polling tick within the TTL performs no background refresh")
+    @DisplayName("No polling tick within the TTL performs no background refresh")
     void noPollingTickWithinTtlPerformsNoRefresh() throws IOException, FeatureFetchException {
         // Given an initialized SWR repository whose background polling is driven manually
         OkHttpClient client = mockHttpClient(FAKE_RESPONSE_JSON);
@@ -79,7 +79,7 @@ class GBFeaturesRepositoryRefreshingTest {
     }
 
     @Test
-    @DisplayName("Verify: each elapsed TTL interval triggers its own background refresh")
+    @DisplayName("Each elapsed TTL interval triggers its own background refresh")
     void eachElapsedTtlIntervalTriggersItsOwnRefresh() throws IOException, FeatureFetchException {
         // Given an initialized SWR repository whose background polling is driven manually
         OkHttpClient client = mockHttpClient(FAKE_RESPONSE_JSON);
@@ -101,7 +101,7 @@ class GBFeaturesRepositoryRefreshingTest {
     }
 
     @Test
-    @DisplayName("Verify: polling is scheduled with the TTL in seconds as both the initial and the repeat delay")
+    @DisplayName("Polling is scheduled with the TTL in seconds as both the initial and the repeat delay")
     void pollingIsScheduledWithTheTtlAsBothDelays() throws IOException, FeatureFetchException {
         // Given an SWR repository whose background polling is driven manually
         OkHttpClient client = mockHttpClient(FAKE_RESPONSE_JSON);
