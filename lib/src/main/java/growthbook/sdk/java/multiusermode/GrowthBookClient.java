@@ -133,6 +133,20 @@ public class GrowthBookClient {
      *                               a sticky bucket store call times out; null for the timer thread
      */
     GrowthBookClient(Options opts, @Nullable ScheduledExecutorService stickyTimeoutScheduler) {
+        this(opts, stickyTimeoutScheduler, null);
+    }
+
+    /**
+     * Test seam.
+     *
+     * @param stickyTimeoutScheduler see {@link #GrowthBookClient(Options, ScheduledExecutorService)}
+     * @param ownedAsyncExecutor     replaces the executor the client creates and shuts down itself, so
+     *                               a test decides when work running on it ends; null for the default
+     *                               one. Unused when {@link Options#getAsyncExecutor()} is set
+     */
+    GrowthBookClient(Options opts,
+                     @Nullable ScheduledExecutorService stickyTimeoutScheduler,
+                     @Nullable ExecutorService ownedAsyncExecutor) {
         this.options = opts == null ? Options.builder().build() : opts;
 
         this.globalContextManager = new GlobalContextManager(this.options);
@@ -148,7 +162,7 @@ public class GrowthBookClient {
 
         Executor configuredExecutor = this.options.getAsyncExecutor();
         if (configuredExecutor == null) {
-            this.ownedAsyncExecutor = newOwnedAsyncExecutor();
+            this.ownedAsyncExecutor = ownedAsyncExecutor != null ? ownedAsyncExecutor : newOwnedAsyncExecutor();
             this.asyncExecutor = this.ownedAsyncExecutor;
         } else {
             this.ownedAsyncExecutor = null;

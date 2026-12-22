@@ -38,7 +38,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -217,12 +219,14 @@ class GrowthBookClientAsyncApiTest {
                                             UserContext userContext) {
                 inTracking.countDown();
                 try {
-                    releaseTracking.await(10, TimeUnit.SECONDS);
+                    releaseTracking.await();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
             }
         };
+        // The callback stays blocked until shutdown waits for the executor, so the two always overlap.
+        ReleasingOnAwaitExecutor executor = new ReleasingOnAwaitExecutor(releaseTracking);
         List<String> pluginCalls = new CopyOnWriteArrayList<>();
         GrowthBookPlugin plugin = new GrowthBookPlugin() {
             @Override
@@ -243,26 +247,20 @@ class GrowthBookClientAsyncApiTest {
                 .stickyBucketIdentifierAttributes(Collections.singletonList("id"))
                 .trackingCallBackWithUser(tracking)
                 .plugins(Collections.singletonList(plugin))
-                .build());
-        CompletableFuture<ExperimentResult<String>> evaluation = client.runAsync(experiment("exp-shutdown"), user("u1"));
-        fetchGate.countDown();
-        assertTrue(inTracking.await(10, TimeUnit.SECONDS), "tracking callback did not fire");
+                .build(), null, executor);
+        try {
+            CompletableFuture<ExperimentResult<String>> evaluation = client.runAsync(experiment("exp-shutdown"), user("u1"));
+            fetchGate.countDown();
+            assertTrue(inTracking.await(10, TimeUnit.SECONDS), "tracking callback did not fire");
 
-        Thread shutdown = new Thread(client::shutdown, "client-shutdown");
-        shutdown.start();
-        // Release the callback only once shutdown is under way: either it already closed the
-        // plugins, or it is waiting for the executor's running work to finish.
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!pluginCalls.contains("close") && shutdown.getState() != Thread.State.TIMED_WAITING) {
-            assertTrue(System.nanoTime() < deadline, "shutdown never got under way");
-            Thread.yield();
+            client.shutdown();
+
+            assertTrue(executor.awaited, "shutdown must wait for the evaluations still running");
+            assertTrue(evaluation.isDone());
+            assertEquals(Arrays.asList("viewed exp-shutdown", "close"), pluginCalls);
+        } finally {
+            releaseTracking.countDown();
         }
-        releaseTracking.countDown();
-        shutdown.join(TimeUnit.SECONDS.toMillis(10));
-
-        assertFalse(shutdown.isAlive());
-        assertTrue(evaluation.isDone());
-        assertEquals(Arrays.asList("viewed exp-shutdown", "close"), pluginCalls);
     }
 
     @Test
@@ -1313,6 +1311,28 @@ class GrowthBookClientAsyncApiTest {
         @Override
         public Map<String, StickyAssignmentsDocument> getAllAssignments(Map<String, String> attributes) {
             throw new IllegalStateException("store unavailable");
+        }
+    }
+
+    /**
+     * Releases {@code gate} when a caller starts waiting for termination, then waits until the running
+     * work has ended. The caller's own timeout is ignored, so a slow machine cannot cut the wait
+     * short; the 10 seconds are only a failure guard.
+     */
+    private static final class ReleasingOnAwaitExecutor extends ThreadPoolExecutor {
+        private final CountDownLatch gate;
+        private volatile boolean awaited;
+
+        ReleasingOnAwaitExecutor(CountDownLatch gate) {
+            super(2, 2, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+            this.gate = gate;
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+            awaited = true;
+            gate.countDown();
+            return super.awaitTermination(10, TimeUnit.SECONDS);
         }
     }
 }
