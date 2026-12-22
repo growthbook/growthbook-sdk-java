@@ -23,7 +23,6 @@ import growthbook.sdk.java.model.FeatureResponseKey;
 import growthbook.sdk.java.model.GBContext;
 import growthbook.sdk.java.model.HttpHeaders;
 import growthbook.sdk.java.model.RequestBodyForRemoteEval;
-import growthbook.sdk.java.multiusermode.util.TransformationUtil;
 import growthbook.sdk.java.remoteeval.RemoteEvalEndpoints;
 import growthbook.sdk.java.repository.internal.FeatureRefreshNotifier;
 import growthbook.sdk.java.retry.FeatureFetchRetryExecutor;
@@ -56,7 +55,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -1356,7 +1354,8 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
             throw configurationError("decrypted features payload is not a JSON object");
         }
 
-        return new RefreshedPayload(refreshedFeatures, refreshedSavedGroups);
+        return new RefreshedPayload(refreshedFeatures, refreshedSavedGroups,
+                InterleavingsExtractor.extract(jsonObject, this.decryptionKey));
     }
 
     /**
@@ -1377,7 +1376,8 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                 ? savedGroupsJsonElement.toString().trim()
                 : "";
 
-        return new RefreshedPayload(featuresJsonElement.toString().trim(), refreshedSavedGroups);
+        return new RefreshedPayload(featuresJsonElement.toString().trim(), refreshedSavedGroups,
+                InterleavingsExtractor.extract(jsonObject, null));
     }
 
     /**
@@ -1388,18 +1388,12 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     private boolean applyPayload(RefreshedPayload payload, boolean isFromCache) {
         FeatureSnapshot previous = this.snapshot.get();
         boolean featuresChanged = !Objects.equals(previous.getFeaturesJson(), payload.features)
-                || !Objects.equals(previous.getSavedGroupsJson(), payload.savedGroups);
+                || !Objects.equals(previous.getSavedGroupsJson(), payload.savedGroups)
+                || !Objects.equals(previous.getInterleavingsJson(), payload.interleavings);
 
-        Map<String, Feature<?>> newParsed = TransformationUtil.transformFeatures(payload.features);
-        JsonObject newSaved = TransformationUtil.transformSavedGroups(payload.savedGroups);
         // One atomic swap: readers never see this payload's features paired
         // with a previous payload's saved groups (or vice versa).
-        this.snapshot.set(new FeatureSnapshot(
-                payload.features,
-                payload.savedGroups,
-                newParsed == null ? Collections.emptyMap() : newParsed,
-                newSaved == null ? new JsonObject() : newSaved
-        ));
+        this.snapshot.set(FeatureSnapshot.parse(payload.features, payload.savedGroups, payload.interleavings));
         this.hasFeatureData.set(true);
 
         if (!isFromCache) {
@@ -1445,15 +1439,17 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
     }
 
     /**
-     * Immutable holder for the features and saved-groups JSON extracted from a response.
+     * Immutable holder for the features, saved-groups and interleavings JSON extracted from a response.
      */
     private static final class RefreshedPayload {
         private final String features;
         private final String savedGroups;
+        private final String interleavings;
 
-        private RefreshedPayload(String features, String savedGroups) {
+        private RefreshedPayload(String features, String savedGroups, String interleavings) {
             this.features = features;
             this.savedGroups = savedGroups;
+            this.interleavings = interleavings;
         }
     }
 

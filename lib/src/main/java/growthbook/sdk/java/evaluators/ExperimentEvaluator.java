@@ -14,10 +14,12 @@ import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
 import growthbook.sdk.java.model.FeatureResultSource;
 import growthbook.sdk.java.model.Filter;
+import growthbook.sdk.java.model.StickyAssignmentsDocument;
 import growthbook.sdk.java.model.StickyBucketVariation;
 import growthbook.sdk.java.model.TrackData;
 import growthbook.sdk.java.model.VariationMeta;
 import growthbook.sdk.java.multiusermode.configurations.EvaluationContext;
+import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
 import growthbook.sdk.java.plugin.PluginRegistry;
 import growthbook.sdk.java.stickyBucketing.StickyBucketDocWriter;
@@ -108,15 +110,18 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
             int bucketVersion = experiment.getBucketVersion() != null ? experiment.getBucketVersion() : 0;
             int minBucketVersion = experiment.getMinBucketVersion() != null ? experiment.getMinBucketVersion() : 0;
             List<VariationMeta> meta = experiment.getMeta() != null ? experiment.getMeta() : new ArrayList<>();
-            StickyBucketVariation stickyBucketVariation = GrowthBookUtils.getStickyBucketVariation(
-                    context,
-                    experiment.getKey(),
-                    experiment.getHashAttribute(),
-                    experiment.getFallbackAttribute(),
-                    bucketVersion,
-                    minBucketVersion,
-                    meta
-            );
+            StickyBucketVariation stickyBucketVariation;
+            synchronized (stickyBucketDocs(context)) {
+                stickyBucketVariation = GrowthBookUtils.getStickyBucketVariation(
+                        context,
+                        experiment.getKey(),
+                        experiment.getHashAttribute(),
+                        experiment.getFallbackAttribute(),
+                        bucketVersion,
+                        minBucketVersion,
+                        meta
+                );
+            }
 
             foundStickyBucket = stickyBucketVariation.getVariation() >= 0;
             assigned = stickyBucketVariation.getVariation();
@@ -282,41 +287,61 @@ public class ExperimentEvaluator implements IExperimentEvaluator {
                     result.getKey()
             );
 
-            GeneratedStickyBucketAssignmentDocModel docModel = GrowthBookUtils.generateStickyBucketAssignmentDoc(
-                    context.getUser().getStickyBucketAssignmentDocs(),
-                    hashAttribute.getHashAttribute(),
-                    hashAttribute.getHashValue(),
-                    assignments);
-
-            if (docModel.isChanged()) {
-
-                // update local docs
-                if (context.getUser().getStickyBucketAssignmentDocs() == null) {
-                    context.getUser().setStickyBucketAssignmentDocs(new HashMap<>());
-                }
-
-                context.getUser().getStickyBucketAssignmentDocs().put(
-                        docModel.getKey(),
-                        docModel.getStickyAssignmentsDocument()
-                );
-
-                StickyBucketDocWriter docWriter = context.getStickyBucketDocWriter();
-                if (docWriter != null) {
-                    docWriter.write(docModel.getStickyAssignmentsDocument());
-                } else if (context.getOptions().getStickyBucketService() != null) {
-                    try {
-                        context.getOptions().getStickyBucketService().saveAssignments(docModel.getStickyAssignmentsDocument());
-                    } catch (RuntimeException e) {
-                        log.warn("Sticky bucket service failed to save assignments; continuing without persisting them.", e);
-                    }
-                }
-            }
+            saveStickyAssignments(context, hashAttribute, assignments);
         }
 
         // Fire once per unique (hashAttribute, hashValue, experiment.key, variationId).
         trackExposure(context, experiment, result, context.isSuppressTrackingErrors());
 
         return result;
+    }
+
+    /**
+     * Merges the assignments into the user's document and saves it when it changed. Evaluations that
+     * overlap can share the user's documents, so the merge and the save are one step per user:
+     * otherwise the later save would drop the assignment the other evaluation has just made.
+     */
+    private void saveStickyAssignments(EvaluationContext context,
+                                       HashAttributeAndHashValue hashAttribute,
+                                       Map<String, String> assignments) {
+        Map<String, StickyAssignmentsDocument> docs = stickyBucketDocs(context);
+        synchronized (docs) {
+            GeneratedStickyBucketAssignmentDocModel docModel = GrowthBookUtils.generateStickyBucketAssignmentDoc(
+                    docs,
+                    hashAttribute.getHashAttribute(),
+                    hashAttribute.getHashValue(),
+                    assignments);
+            if (!docModel.isChanged()) {
+                return;
+            }
+
+            // update local docs
+            docs.put(docModel.getKey(), docModel.getStickyAssignmentsDocument());
+
+            StickyBucketDocWriter docWriter = context.getStickyBucketDocWriter();
+            if (docWriter != null) {
+                docWriter.write(docModel.getStickyAssignmentsDocument());
+            } else if (context.getOptions().getStickyBucketService() != null) {
+                try {
+                    context.getOptions().getStickyBucketService().saveAssignments(docModel.getStickyAssignmentsDocument());
+                } catch (RuntimeException e) {
+                    log.warn("Sticky bucket service failed to save assignments; continuing without persisting them.", e);
+                }
+            }
+        }
+    }
+
+    /**
+     * The user's sticky bucket documents, created when there are none. Also the lock that guards them.
+     */
+    private static Map<String, StickyAssignmentsDocument> stickyBucketDocs(EvaluationContext context) {
+        UserContext user = context.getUser();
+        synchronized (user) {
+            if (user.getStickyBucketAssignmentDocs() == null) {
+                user.setStickyBucketAssignmentDocs(new HashMap<>());
+            }
+            return user.getStickyBucketAssignmentDocs();
+        }
     }
 
     private <ValueType> ExperimentResult<ValueType> getExperimentResult(

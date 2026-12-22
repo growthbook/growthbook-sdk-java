@@ -11,6 +11,10 @@ import growthbook.sdk.java.evaluators.FeatureEvaluator;
 import growthbook.sdk.java.evaluators.PayloadReducer;
 import growthbook.sdk.java.exception.FeatureFetchException;
 import growthbook.sdk.java.exception.InvalidOptionsException;
+import growthbook.sdk.java.interleave.InterleaveOptions;
+import growthbook.sdk.java.interleave.InterleaveRanker;
+import growthbook.sdk.java.interleave.InterleaveResult;
+import growthbook.sdk.java.interleave.Interleaver;
 import growthbook.sdk.java.listener.FeatureRefreshListener;
 import growthbook.sdk.java.listener.FeatureRefreshSubscription;
 import growthbook.sdk.java.model.Experiment;
@@ -54,6 +58,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -83,6 +88,7 @@ public class GrowthBookClient {
     private final Options options;
     private final FeatureEvaluator featureEvaluator;
     private final ExperimentEvaluator experimentEvaluator;
+    private final Interleaver interleaver;
     private final GlobalContextManager globalContextManager;
     private final ManagedListenerExecutor listenerExecutor;
     private final RemoteEvalCoordinator remoteEvalCoordinator;
@@ -144,6 +150,7 @@ public class GrowthBookClient {
 
         this.featureEvaluator = new FeatureEvaluator();
         this.experimentEvaluator = new ExperimentEvaluator();
+        this.interleaver = new Interleaver(this.featureEvaluator);
         this.globalContextManager = new GlobalContextManager(this.options);
         this.experimentSubscriptions = new ExperimentSubscriptionManager();
         this.listenerExecutor = ManagedListenerExecutor.resolve(this.options.getFeatureRefreshListenerExecutor());
@@ -718,6 +725,70 @@ public class GrowthBookClient {
     }
 
     /**
+     * Merges the lists of an interleaving experiment's two rankers into one with team-draft
+     * interleaving, and reports the impression to {@code interleaveExposureCallback} and the
+     * plugins. The same payload and ranking id always give the same order.
+     *
+     * <p>When the list can't be interleaved, e.g. because the experiment isn't running or doesn't
+     * target the user, one ranker's list is served, nothing is reported, and
+     * {@link InterleaveResult#getReason()} says why. An exception from the second ranker alone is
+     * logged and the first ranker's list is served.
+     *
+     * <p>Blocks until both rankers have returned, or the first has failed. An exception from
+     * {@code getItemId}, or from {@code getList} for the ranker being served, is thrown to the caller,
+     * and so is any {@link Error}.
+     *
+     * @param options     the experiment's key and how to fetch a ranker's list
+     * @param userContext user context
+     * @param <T>         item type
+     * @param <C>         ranker config type
+     * @return the list to show
+     */
+    public <T, C> InterleaveResult<T> interleave(InterleaveOptions<T, C> options, UserContext userContext) {
+        Objects.requireNonNull(options, "interleave: options are required");
+        return interleaver.interleave(
+                options.isEnabled() || this.options.isRemoteEvalEnabled()
+                        ? getEvalContext(userContext) : unevaluatedContext(userContext),
+                options);
+    }
+
+    /**
+     * A context for a call that needs the loaded payload but evaluates no feature, so it skips the
+     * sticky bucket read.
+     */
+    private EvaluationContext unevaluatedContext(UserContext userContext) {
+        return new EvaluationContext(this.globalContextManager.getCurrentGlobalContext(), userContext,
+                new EvaluationContext.StackContext(), this.options);
+    }
+
+    /**
+     * Returns the rankers of every interleaving experiment in the payload, control first, keyed by
+     * experiment key, e.g. to pre-compute rankings in a background job. Nothing is evaluated or
+     * reported. An experiment whose config doesn't decode into {@code configClass} is logged and
+     * left out. Always empty with remote evaluation, where a payload belongs to one user.
+     *
+     * @param configClass the class to decode each ranker's config into
+     * @param <C>         ranker config type
+     * @return a new map; empty until a payload with interleavings has loaded
+     */
+    public <C> Map<String, List<InterleaveRanker<C>>> getInterleaveRankers(Class<C> configClass) {
+        return Interleaver.rankers(this.globalContextManager.getCurrentGlobalContext(), configClass);
+    }
+
+    /**
+     * Returns the rankers of one interleaving experiment, as {@link #getInterleaveRankers(Class)} does.
+     *
+     * @param key         the interleaving experiment's key
+     * @param configClass the class to decode each ranker's config into
+     * @param <C>         ranker config type
+     * @return the rankers, control first; empty when the experiment isn't in the payload
+     * @throws IllegalArgumentException when a config doesn't decode into {@code configClass}
+     */
+    public <C> List<InterleaveRanker<C>> getInterleaveRankersForKey(String key, Class<C> configClass) {
+        return Interleaver.rankersForKey(this.globalContextManager.getCurrentGlobalContext(), key, configClass);
+    }
+
+    /**
      * Async twin of {@link #evalFeature(String, Class, UserContext)}: evaluates without blocking the
      * caller on sticky bucket or remote-eval I/O. With no sticky bucket service configured and local
      * evaluation, the returned future is already complete.
@@ -877,8 +948,8 @@ public class GrowthBookClient {
      * server-side rendering. The result evaluates the same as the full payload for anyone who
      * agrees with the known attributes: this client's global attributes overlaid by the user's.
      *
-     * <p>The payload is the one held by this client's feature repository: its features and saved
-     * groups. The repository doesn't keep auto experiments or contextual bandits, so the result's
+     * <p>The payload is the one held by this client's feature repository: its features, saved
+     * groups and interleavings. The repository doesn't keep auto experiments or contextual bandits, so the result's
      * {@code experiments} list is empty. To reduce a whole payload, use
      * {@link PayloadReducer#reducePayload}. Safe for concurrent use.
      *
@@ -909,6 +980,10 @@ public class GrowthBookClient {
                 payload.add("features", features);
             }
             payload.add("savedGroups", snapshot.getParsedSavedGroups());
+            if (!snapshot.getInterleavingsJson().isEmpty()) {
+                payload.add("interleavings", GrowthBookJsonUtils.getInstance().gson
+                        .fromJson(snapshot.getInterleavingsJson(), JsonElement.class));
+            }
         }
         return PayloadReducer.reducePayload(payload, attributes, options);
     }

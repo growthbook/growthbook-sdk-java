@@ -5,8 +5,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import growthbook.sdk.java.interleave.Interleaver;
 import growthbook.sdk.java.model.PayloadFilters;
 import growthbook.sdk.java.model.ReducePayloadOptions;
+import growthbook.sdk.java.util.GrowthBookJsonUtils;
 
 import javax.annotation.Nullable;
 import java.util.ArrayDeque;
@@ -56,6 +58,7 @@ public final class PayloadReducer {
      * never passes becomes {@code {"$not": {}}} (a force rule's value becomes {@code null}). The
      * prerequisites of kept features stay, unless {@link ReducePayloadOptions.Prerequisites#FILTER}
      * is set. Saved groups and contextual bandits nothing references any more are dropped.
+     * An interleaving experiment is dropped with its {@code $interleave:} feature.
      *
      * @param payload    the decrypted payload ({@code features}, {@code experiments},
      *                   {@code savedGroups}, {@code contextualBandits}, ...)
@@ -141,8 +144,12 @@ public final class PayloadReducer {
             result.add("features", features);
             result.add("experiments", experiments);
             result.add("savedGroups", reducedGroups);
+            JsonElement interleavings = payload.get("interleavings");
+            if (interleavings != null && interleavings.isJsonObject()) {
+                result.add("interleavings", reduceInterleavings(interleavings.getAsJsonObject(), features));
+            }
             // Only when there were any, as with the payload's other optional keys
-            if (isTruthy(payload.get("contextualBandits"))) {
+            if (GrowthBookJsonUtils.isTruthy(payload.get("contextualBandits"))) {
                 result.add("contextualBandits", contextualBandits);
             } else {
                 result.remove("contextualBandits");
@@ -157,7 +164,7 @@ public final class PayloadReducer {
          */
         private void add(String id) {
             JsonElement feature = allFeatures.get(id);
-            if (!isTruthy(feature) || added.containsKey(id)) {
+            if (!GrowthBookJsonUtils.isTruthy(feature) || added.containsKey(id)) {
                 return;
             }
             JsonElement rules = feature.isJsonObject() ? feature.getAsJsonObject().get("rules") : null;
@@ -231,6 +238,20 @@ public final class PayloadReducer {
                 reduced.add("condition", pruned);
             }
             return reduced;
+        }
+
+        /**
+         * The interleaving experiments whose feature was kept. Without it, one would serve every
+         * user the first ranker and report nothing.
+         */
+        private JsonObject reduceInterleavings(JsonObject interleavings, JsonObject features) {
+            JsonObject kept = new JsonObject();
+            for (Map.Entry<String, JsonElement> entry : interleavings.entrySet()) {
+                if (features.has(Interleaver.FEATURE_PREFIX + entry.getKey())) {
+                    kept.add(entry.getKey(), entry.getValue());
+                }
+            }
+            return kept;
         }
 
         /**
@@ -530,7 +551,7 @@ public final class PayloadReducer {
          */
         private boolean inProjects(JsonObject metadata) {
             return include.getProjects() == null
-                    || isTruthy(metadata.get("allProjects"))
+                    || GrowthBookJsonUtils.isTruthy(metadata.get("allProjects"))
                     || has(metadata.get("projects"), include.getProjects());
         }
 
@@ -538,11 +559,11 @@ public final class PayloadReducer {
          * A rule without projects applies wherever its feature is delivered.
          */
         private boolean ruleInProjects(@Nullable JsonElement metadata) {
-            if (include.getProjects() == null || !isTruthy(metadata) || !metadata.isJsonObject()) {
+            if (include.getProjects() == null || !GrowthBookJsonUtils.isTruthy(metadata) || !metadata.isJsonObject()) {
                 return true;
             }
             JsonElement projects = metadata.getAsJsonObject().get("projects");
-            return !isTruthy(projects) || has(projects, include.getProjects());
+            return !GrowthBookJsonUtils.isTruthy(projects) || has(projects, include.getProjects());
         }
 
         @Nullable
@@ -581,26 +602,5 @@ public final class PayloadReducer {
             copy.add(entry.getKey(), entry.getValue());
         }
         return copy;
-    }
-
-    /**
-     * JavaScript truthiness of a JSON value: absent, null, false, 0 and "" are falsy.
-     */
-    private static boolean isTruthy(@Nullable JsonElement value) {
-        if (value == null || value.isJsonNull()) {
-            return false;
-        }
-        if (value.isJsonPrimitive()) {
-            JsonPrimitive primitive = value.getAsJsonPrimitive();
-            if (primitive.isBoolean()) {
-                return primitive.getAsBoolean();
-            }
-            if (primitive.isNumber()) {
-                double number = primitive.getAsDouble();
-                return number != 0 && !Double.isNaN(number);
-            }
-            return !primitive.getAsString().isEmpty();
-        }
-        return true;
     }
 }

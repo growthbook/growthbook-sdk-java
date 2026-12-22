@@ -2,6 +2,7 @@ package growthbook.sdk.java.multiusermode.configurations;
 
 import com.google.gson.JsonObject;
 import growthbook.sdk.java.callback.FeatureRefreshCallback;
+import growthbook.sdk.java.callback.InterleaveExposureCallback;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
@@ -338,7 +339,10 @@ public class Options {
         );
     }
 
-    @Builder
+    /**
+     * Backward-compatible constructor matching the full positional signature before
+     * {@link #interleaveExposureCallback} was introduced.
+     */
     public Options(@Nullable Boolean enabled,
                    Boolean isQaMode,
                    @Nullable Boolean isCacheDisabled,
@@ -375,6 +379,57 @@ public class Options {
                    @Nullable Integer stickyBucketCacheSize,
                    @Nullable Duration stickyBucketTimeout
     ) {
+        this(
+                enabled, isQaMode, isCacheDisabled, allowUrlOverrides, url, apiHost, clientKey,
+                decryptionKey, stickyBucketIdentifierAttributes, stickyBucketService,
+                trackingCallBackWithUser, featureUsageCallbackWithUser, refreshStrategy,
+                swrTtlSeconds, featureRefreshCallback, globalAttributes, globalForcedFeatureValues,
+                globalForcedVariationsMap, cacheManager, cacheMode, cacheDirectory, remoteEval,
+                cacheKeyAttributes, remoteEvalCacheSize, remoteEvalCacheTtlSeconds,
+                backgroundFetchInterval, retryPolicy, featureRefreshListenerExecutor,
+                sseReconnectOnFailure, plugins, asyncStickyBucketService, asyncExecutor,
+                stickyBucketCacheTtlSeconds, stickyBucketCacheSize, stickyBucketTimeout, null
+        );
+    }
+
+    @Builder
+    public Options(@Nullable Boolean enabled,
+                   Boolean isQaMode,
+                   @Nullable Boolean isCacheDisabled,
+                   Boolean allowUrlOverrides,
+                   @Nullable String url,
+                   @Nullable String apiHost,
+                   @Nullable String clientKey,
+                   @Nullable String decryptionKey,
+                   @Nullable List<String> stickyBucketIdentifierAttributes,
+                   @Nullable StickyBucketService stickyBucketService,
+                   @Nullable TrackingCallbackWithUser trackingCallBackWithUser,
+                   @Nullable FeatureUsageCallbackWithUser featureUsageCallbackWithUser,
+                   @Nullable FeatureRefreshStrategy refreshStrategy,
+                   @Nullable Integer swrTtlSeconds,
+                   @Deprecated @Nullable FeatureRefreshCallback featureRefreshCallback,
+                   @Nullable JsonObject globalAttributes,
+                   @Nullable Map<String, Object> globalForcedFeatureValues,
+                   @Nullable Map<String, ?> globalForcedVariationsMap,
+                   @Nullable GbCacheManager cacheManager,
+                   @Nullable CacheMode cacheMode,
+                   @Nullable String cacheDirectory,
+                   @Nullable Boolean remoteEval,
+                   @Nullable List<String> cacheKeyAttributes,
+                   @Nullable Integer remoteEvalCacheSize,
+                   @Nullable Integer remoteEvalCacheTtlSeconds,
+                   @Nullable Duration backgroundFetchInterval,
+                   @Nullable FeatureFetchRetryPolicy retryPolicy,
+                   @Nullable Executor featureRefreshListenerExecutor,
+                   @Nullable Boolean sseReconnectOnFailure,
+                   @Nullable List<GrowthBookPlugin> plugins,
+                   @Nullable AsyncStickyBucketService asyncStickyBucketService,
+                   @Nullable Executor asyncExecutor,
+                   @Nullable Long stickyBucketCacheTtlSeconds,
+                   @Nullable Integer stickyBucketCacheSize,
+                   @Nullable Duration stickyBucketTimeout,
+                   @Nullable InterleaveExposureCallback interleaveExposureCallback
+    ) {
         this.enabled = enabled == null || enabled;
         this.isQaMode = isQaMode != null && isQaMode;
         this.isCacheDisabled = isCacheDisabled != null && isCacheDisabled;
@@ -410,6 +465,7 @@ public class Options {
         this.stickyBucketCacheTtlSeconds = stickyBucketCacheTtlSeconds;
         this.stickyBucketCacheSize = stickyBucketCacheSize == null ? 1000 : stickyBucketCacheSize;
         this.stickyBucketTimeout = stickyBucketTimeout;
+        this.interleaveExposureCallback = interleaveExposureCallback;
     }
 
     /**
@@ -657,6 +713,13 @@ public class Options {
      */
     @Nullable
     private Duration stickyBucketTimeout;
+
+    /**
+     * Receives every interleaved impression of {@code GrowthBookClient.interleave}. Not needed with
+     * a tracking plugin, which reports them itself.
+     */
+    @Nullable
+    private InterleaveExposureCallback interleaveExposureCallback;
 
     public Duration getStickyBucketTimeout() {
         return stickyBucketTimeout == null ? DEFAULT_STICKY_BUCKET_TIMEOUT : stickyBucketTimeout;

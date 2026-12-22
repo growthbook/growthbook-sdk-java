@@ -3,6 +3,7 @@ package growthbook.sdk.java.multiusermode.configurations;
 import com.google.gson.JsonObject;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.Feature;
+import growthbook.sdk.java.model.InterleavingDefinition;
 import growthbook.sdk.java.util.ForcedVariationsUtils;
 import lombok.Builder;
 import lombok.Data;
@@ -20,7 +21,6 @@ import java.util.Set;
 @Data
 @Slf4j
 public class GlobalContext {
-    @Builder
     public GlobalContext(
             @Nullable Map<String, Feature<?>> features,
             @Nullable JsonObject savedGroups,
@@ -30,6 +30,20 @@ public class GlobalContext {
             @Nullable Map<String, ?> forcedVariations,
             @Nullable Map<String, Object> forcedFeatureValues
     ) {
+        this(features, savedGroups, experiments, enabled, qaMode, forcedVariations, forcedFeatureValues, null);
+    }
+
+    @Builder
+    public GlobalContext(
+            @Nullable Map<String, Feature<?>> features,
+            @Nullable JsonObject savedGroups,
+            @Nullable List<Experiment> experiments,
+            @Nullable Boolean enabled,
+            @Nullable Boolean qaMode,
+            @Nullable Map<String, ?> forcedVariations,
+            @Nullable Map<String, Object> forcedFeatureValues,
+            @Nullable Map<String, InterleavingDefinition> interleavings
+    ) {
         this.features = features;
         this.savedGroups = savedGroups;
         this.experiments = experiments;
@@ -37,8 +51,8 @@ public class GlobalContext {
         this.qaMode = qaMode;
         this.forcedVariations = ForcedVariationsUtils.normalize(forcedVariations);
         this.forcedFeatureValues = forcedFeatureValues;
+        this.interleavings = interleavings;
     }
-
 
     /**
      * Keys are unique identifiers for the features and the values are Feature objects.
@@ -74,6 +88,12 @@ public class GlobalContext {
     @Getter
     @Nullable
     private Map<String, Object> forcedFeatureValues;
+
+    /**
+     * Interleaving experiments by key, from the same payload as the features.
+     */
+    @Nullable
+    private Map<String, InterleavingDefinition> interleavings;
 
     /**
      * Lazily derived sticky-bucket identifier attributes for this feature

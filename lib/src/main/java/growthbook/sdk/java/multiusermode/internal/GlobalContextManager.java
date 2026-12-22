@@ -131,6 +131,7 @@ public final class GlobalContextManager {
         return GlobalContext.builder()
                 .features(featureSnapshot.getParsedFeatures())
                 .savedGroups(featureSnapshot.getParsedSavedGroups())
+                .interleavings(featureSnapshot.getParsedInterleavings())
                 .enabled(this.options.getEnabled())
                 .qaMode(this.options.getIsQaMode())
                 .forcedFeatureValues(this.options.getGlobalForcedFeatureValues())

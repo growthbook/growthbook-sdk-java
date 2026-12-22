@@ -97,6 +97,30 @@ public class GrowthBookJsonUtils {
         return o;
     }
 
+    /**
+     * JavaScript truthiness of a JSON value: absent, null, false, 0 and "" are falsy.
+     *
+     * @param value the JSON value, or null when absent
+     * @return whether JavaScript treats the value as true
+     */
+    public static boolean isTruthy(@Nullable JsonElement value) {
+        if (value == null || value.isJsonNull()) {
+            return false;
+        }
+        if (value.isJsonPrimitive()) {
+            JsonPrimitive primitive = value.getAsJsonPrimitive();
+            if (primitive.isBoolean()) {
+                return primitive.getAsBoolean();
+            }
+            if (primitive.isNumber()) {
+                double number = primitive.getAsDouble();
+                return number != 0 && !Double.isNaN(number);
+            }
+            return !primitive.getAsString().isEmpty();
+        }
+        return true;
+    }
+
     private static boolean isPrimitiveNumber(final Number n) {
         return n instanceof Integer ||
                 n instanceof Float ||

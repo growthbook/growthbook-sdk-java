@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import growthbook.sdk.java.GrowthBook;
+import growthbook.sdk.java.interleave.InterleaveExposure;
+import growthbook.sdk.java.interleave.InterleavedItem;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.GBContext;
 import growthbook.sdk.java.model.ExperimentResult;
@@ -77,6 +79,30 @@ class GrowthBookTrackingPluginTest {
         attributes.addProperty("id", "user-123");
         attributes.addProperty("country", "US");
         return attributes;
+    }
+
+    @Test
+    void sendsInterleaveExposureInTheSharedShape() throws Exception {
+        server.enqueue(200);
+        GrowthBookTrackingPlugin plugin = GrowthBookTrackingPlugin.of(configBuilder().batchSize(1).build());
+        plugin.init();
+
+        plugin.onInterleaveExposure(new InterleaveExposure(1700000000000L, "exp", "r1", "id", "user-123",
+                Collections.singletonList(new InterleavedItem("a", "control", 0, true))), attributes());
+
+        RecordedRequest req = server.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(req);
+        JsonObject event = events(req).get(0).getAsJsonObject();
+        assertEquals("Interleave Exposure", event.get("event_name").getAsString());
+        assertEquals(attributes(), event.getAsJsonObject("attributes"));
+        assertEquals(JsonParser.parseString("{\"timestamp\":1700000000000,\"experimentId\":\"exp\",\"rankingId\":\"r1\","
+                + "\"hashAttribute\":\"id\",\"hashValue\":\"user-123\",\"items\":[{\"itemId\":\"a\","
+                + "\"variation\":\"control\",\"position\":0,\"competitive\":true}]}"), event.get("properties"));
+
+        plugin.close();
+        plugin.onInterleaveExposure(new InterleaveExposure(1L, "exp", "r2", "id", "user-123",
+                Collections.emptyList()), null);
+        assertNull(server.takeRequest(100, TimeUnit.MILLISECONDS));
     }
 
     @Test

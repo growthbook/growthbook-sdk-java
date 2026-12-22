@@ -223,6 +223,22 @@ class PayloadReducerTest {
     }
 
     @Test
+    @DisplayName("Verify: an interleaving goes when the filters drop its feature")
+    void interleavingsFollowTheirFeature() {
+        // Given
+        String kept = "\"$interleave:kept\": {\"defaultValue\": \"a\"}";
+        String payload = "{\"features\": {" + kept + "}, \"interleavings\": {\"kept\": {\"seed\": \"s\"}, \"dropped\": {}}}";
+
+        // When
+        JsonObject reduced = PayloadReducer.reducePayload(parse(payload), null, null);
+        JsonObject absent = PayloadReducer.reducePayload(parse("{\"features\": {" + kept + "}}"), null, null);
+
+        // Then
+        assertEquals(parse("{\"kept\": {\"seed\": \"s\"}}"), reduced.get("interleavings"));
+        assertTrue(!absent.has("interleavings"));
+    }
+
+    @Test
     @DisplayName("Verify: a long chain of group references doesn't overflow the stack")
     void longChainOfGroupReferences() {
         // Given

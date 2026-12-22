@@ -2,6 +2,7 @@ package growthbook.sdk.java.plugin.tracking;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import growthbook.sdk.java.interleave.InterleaveExposure;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
@@ -176,6 +177,14 @@ public final class GrowthBookTrackingPlugin implements GrowthBookPlugin {
             return;
         }
         enqueue(TrackingEvent.forFeature(featureKey, result, userAttributes));
+    }
+
+    @Override
+    public void onInterleaveExposure(InterleaveExposure exposure, @Nullable JsonObject userAttributes) {
+        if (!isActive()) {
+            return;
+        }
+        enqueue(TrackingEvent.forInterleaveExposure(exposure, userAttributes));
     }
 
     @Override

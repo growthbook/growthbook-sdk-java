@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import javax.annotation.Nullable;
 import java.time.Duration;
 import com.google.gson.JsonObject;
@@ -12,6 +13,10 @@ import growthbook.sdk.java.evaluators.ConditionEvaluator;
 import growthbook.sdk.java.evaluators.ExperimentEvaluator;
 import growthbook.sdk.java.evaluators.FeatureEvaluator;
 import growthbook.sdk.java.exception.FeatureFetchException;
+import growthbook.sdk.java.interleave.InterleaveOptions;
+import growthbook.sdk.java.interleave.InterleaveRanker;
+import growthbook.sdk.java.interleave.InterleaveResult;
+import growthbook.sdk.java.interleave.Interleaver;
 import growthbook.sdk.java.model.AssignedExperiment;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
@@ -158,6 +163,7 @@ public class GrowthBook implements IGrowthBook {
             RemoteEvalResponse response = getRemoteEvalResponse();
             this.context.setFeatures(response.getFeatures());
             this.context.setSavedGroups(response.getSavedGroups());
+            this.context.setInterleavings(response.getInterleavings());
         } catch (FeatureFetchException e) {
             log.warn("Remote evaluation request failed. Falling back to current local feature context.", e);
         }
@@ -179,12 +185,14 @@ public class GrowthBook implements IGrowthBook {
                 .stickyBucketService(this.context.getStickyBucketService())
                 .trackingCallBackWithUser(new TrackingCallbackAdapter(this.context.getTrackingCallback()))
                 .featureUsageCallbackWithUser(new FeatureUsageCallbackAdapter(this.context.getFeatureUsageCallback()))
+                .interleaveExposureCallback(this.context.getInterleaveExposureCallback())
                 .globalForcedFeatureValues(this.forcedFeatureValues)
                 .build();
 
         GlobalContext globalContext = GlobalContext.builder()
                 .features(features)
                 .savedGroups(savedGroups)
+                .interleavings(this.context.getInterleavings())
                 .forcedFeatureValues(this.forcedFeatureValues)
                 .forcedVariations(this.context.getForcedVariationsMap())
                 .enabled(this.context.getEnabled())
@@ -253,10 +261,13 @@ public class GrowthBook implements IGrowthBook {
 
     /**
      * The evaluation context for the next evaluation. With local evaluation it carries the
-     * features and saved groups the {@link GBContext} holds now, so a later
+     * features, saved groups and interleavings the {@link GBContext} holds now, so a later
      * {@link GBContext#setFeaturesJson(String)}, {@link GBContext#setFeatures(Map)} or
      * {@link GBContext#setSavedGroups(JsonObject)} is seen. With remote evaluation they come from the
      * last remote response instead.
+     *
+     * <p>Every evaluation gets its own instance, so two that overlap, such as two rankers reading
+     * features during one {@code interleave}, never share the stack that detects cyclic prerequisites.
      */
     private EvaluationContext getEvaluationContext() {
         GlobalContext global = this.evaluationContext.getGlobal();
@@ -266,12 +277,16 @@ public class GrowthBook implements IGrowthBook {
                 global.setDerivedStickyIdentifierAttributes(null);
             }
             global.setSavedGroups(this.context.getSavedGroups());
+            global.setInterleavings(this.context.getInterleavings());
         }
-        // Reset the stackContext for every evaluation.
-        this.evaluationContext.setStack(new EvaluationContext.StackContext());
-        this.evaluationContext.setStickyBucketDocWriter(
+        EvaluationContext evaluation = new EvaluationContext(global, this.evaluationContext.getUser(),
+                new EvaluationContext.StackContext(), this.evaluationContext.getOptions());
+        evaluation.setPluginRegistry(this.pluginRegistry);
+        evaluation.setSharedExperimentTracker(this.evaluationContext.getSharedExperimentTracker());
+        evaluation.setSuppressTrackingErrors(this.evaluationContext.isSuppressTrackingErrors());
+        evaluation.setStickyBucketDocWriter(
                 this.stickyBucketReadFailed ? StickyBucketDocWriter.DISCARDING : null);
-        return this.evaluationContext;
+        return evaluation;
     }
 
     /**
@@ -386,6 +401,60 @@ public class GrowthBook implements IGrowthBook {
         GrowthBookUtils.fireSubscriptions(this.assigned, this.callbacks, experiment, result);
 
         return result;
+    }
+
+    /**
+     * Merges the lists of an interleaving experiment's two rankers into one with team-draft
+     * interleaving, and reports the impression to {@code interleaveExposureCallback} and the
+     * plugins. The same payload and ranking id always give the same order.
+     *
+     * <p>When the list can't be interleaved, e.g. because the experiment isn't running or doesn't
+     * target the user, one ranker's list is served, nothing is reported, and
+     * {@link InterleaveResult#getReason()} says why. An exception from the second ranker alone is
+     * logged and the first ranker's list is served.
+     *
+     * <p>Blocks until both rankers have returned, or the first has failed. An exception from
+     * {@code getItemId}, or from {@code getList} for the ranker being served, is thrown to the caller,
+     * and so is any {@link Error}.
+     *
+     * @param options     the experiment's key and how to fetch a ranker's list
+     * @param <T>         item type
+     * @param <C>         ranker config type
+     * @return the list to show
+     */
+    @Override
+    public <T, C> InterleaveResult<T> interleave(InterleaveOptions<T, C> options) {
+        Objects.requireNonNull(options, "interleave: options are required");
+        return new Interleaver(featureEvaluator).interleave(getEvaluationContext(), options);
+    }
+
+    /**
+     * Returns the rankers of every interleaving experiment in the payload, control first, keyed by
+     * experiment key, e.g. to pre-compute rankings in a background job. Nothing is evaluated or
+     * reported. An experiment whose config doesn't decode into {@code configClass} is logged and
+     * left out.
+     *
+     * @param configClass the class to decode each ranker's config into
+     * @param <C>         ranker config type
+     * @return a new map; empty until a payload with interleavings has loaded
+     */
+    @Override
+    public <C> Map<String, List<InterleaveRanker<C>>> getInterleaveRankers(Class<C> configClass) {
+        return Interleaver.rankers(getEvaluationContext().getGlobal(), configClass);
+    }
+
+    /**
+     * Returns the rankers of one interleaving experiment, as {@link #getInterleaveRankers(Class)} does.
+     *
+     * @param key         the interleaving experiment's key
+     * @param configClass the class to decode each ranker's config into
+     * @param <C>         ranker config type
+     * @return the rankers, control first; empty when the experiment isn't in the payload
+     * @throws IllegalArgumentException when a config doesn't decode into {@code configClass}
+     */
+    @Override
+    public <C> List<InterleaveRanker<C>> getInterleaveRankersForKey(String key, Class<C> configClass) {
+        return Interleaver.rankersForKey(getEvaluationContext().getGlobal(), key, configClass);
     }
 
     /**
