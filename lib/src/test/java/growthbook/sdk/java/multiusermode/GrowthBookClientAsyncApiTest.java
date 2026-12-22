@@ -12,6 +12,7 @@ import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.plugin.GrowthBookPlugin;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import growthbook.sdk.java.multiusermode.usage.TrackingCallbackWithUser;
+import growthbook.sdk.java.repository.RefreshMode;
 import growthbook.sdk.java.stickyBucketing.AsyncStickyBucketService;
 import growthbook.sdk.java.stickyBucketing.InMemoryStickyBucketServiceImpl;
 import growthbook.sdk.java.stickyBucketing.StickyBucketService;
@@ -23,7 +24,6 @@ import java.util.concurrent.Executor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -38,7 +38,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -217,12 +219,14 @@ class GrowthBookClientAsyncApiTest {
                                             UserContext userContext) {
                 inTracking.countDown();
                 try {
-                    releaseTracking.await(10, TimeUnit.SECONDS);
+                    releaseTracking.await();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
             }
         };
+        // The callback stays blocked until shutdown waits for the executor, so the two always overlap.
+        ReleasingOnAwaitExecutor executor = new ReleasingOnAwaitExecutor(releaseTracking);
         List<String> pluginCalls = new CopyOnWriteArrayList<>();
         GrowthBookPlugin plugin = new GrowthBookPlugin() {
             @Override
@@ -243,26 +247,20 @@ class GrowthBookClientAsyncApiTest {
                 .stickyBucketIdentifierAttributes(Collections.singletonList("id"))
                 .trackingCallBackWithUser(tracking)
                 .plugins(Collections.singletonList(plugin))
-                .build());
-        CompletableFuture<ExperimentResult<String>> evaluation = client.runAsync(experiment("exp-shutdown"), user("u1"));
-        fetchGate.countDown();
-        assertTrue(inTracking.await(10, TimeUnit.SECONDS), "tracking callback did not fire");
+                .build(), null, executor);
+        try {
+            CompletableFuture<ExperimentResult<String>> evaluation = client.runAsync(experiment("exp-shutdown"), user("u1"));
+            fetchGate.countDown();
+            assertTrue(inTracking.await(10, TimeUnit.SECONDS), "tracking callback did not fire");
 
-        Thread shutdown = new Thread(client::shutdown, "client-shutdown");
-        shutdown.start();
-        // Release the callback only once shutdown is under way: either it already closed the
-        // plugins, or it is waiting for the executor's running work to finish.
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!pluginCalls.contains("close") && shutdown.getState() != Thread.State.TIMED_WAITING) {
-            assertTrue(System.nanoTime() < deadline, "shutdown never got under way");
-            Thread.yield();
+            client.shutdown();
+
+            assertTrue(executor.awaited, "shutdown must wait for the evaluations still running");
+            assertTrue(evaluation.isDone());
+            assertEquals(Arrays.asList("viewed exp-shutdown", "close"), pluginCalls);
+        } finally {
+            releaseTracking.countDown();
         }
-        releaseTracking.countDown();
-        shutdown.join(TimeUnit.SECONDS.toMillis(10));
-
-        assertFalse(shutdown.isAlive());
-        assertTrue(evaluation.isDone());
-        assertEquals(Arrays.asList("viewed exp-shutdown", "close"), pluginCalls);
     }
 
     @Test
@@ -371,14 +369,19 @@ class GrowthBookClientAsyncApiTest {
         String stored = variationKeyOtherThanHashed(experiment, user("u1"));
         ForeignThreadStickyService service = new ForeignThreadStickyService();
         service.store.put("id||u1", storedAssignment("u1", "exp-async-slow", stored));
-        service.fetchGate = new CountDownLatch(1); // never opened: the read outlives the timeout
+        service.hangFetches = true; // the read outlives the timeout
+        ManualTimeoutScheduler timer = new ManualTimeoutScheduler();
         GrowthBookClient client = new GrowthBookClient(Options.builder()
                 .asyncStickyBucketService(service)
                 .stickyBucketIdentifierAttributes(Collections.singletonList("id"))
-                .stickyBucketTimeout(Duration.ofMillis(50))
-                .build());
+                .build(), timer);
         try {
-            ExperimentResult<String> result = client.runAsync(experiment, user("u1")).get(5, TimeUnit.SECONDS);
+            CompletableFuture<ExperimentResult<String>> run = client.runAsync(experiment, user("u1"));
+            assertFalse(run.isDone(), "the evaluation waits for the read");
+
+            timer.elapseNext();
+
+            ExperimentResult<String> result = run.get(5, TimeUnit.SECONDS);
 
             assertNotNull(result.getValue(), "a timed-out read falls back to normal bucketing");
             assertEquals(0, service.saveCalls.get(), "a timed-out read is a failed read: nothing is saved");
@@ -615,7 +618,7 @@ class GrowthBookClientAsyncApiTest {
         String stored = variationKeyOtherThanHashed(experiment, user("u1"));
         ForeignThreadStickyService service = new ForeignThreadStickyService();
         service.store.put("id||u1", storedAssignment("u1", "exp-in-flight", stored));
-        service.fetchGate = new CountDownLatch(1); // never opened: the read is still pending at shutdown
+        service.hangFetches = true; // the read is still pending at shutdown
         AtomicInteger exposures = new AtomicInteger();
         TrackingCallbackWithUser tracking = countingExposures(exposures);
         GrowthBookClient client = new GrowthBookClient(stickyOptions(service, tracking));
@@ -943,6 +946,151 @@ class GrowthBookClientAsyncApiTest {
         }
     }
 
+    @Test
+    @Timeout(30)
+    void aPrefetchedContextStillReadsAnInlineExperimentsOwnHashAttribute() throws Exception {
+        // Nothing tells the prefetch to read "id": no feature's experiment hashes on it and it is
+        // not in stickyBucketIdentifierAttributes.
+        Experiment<String> experiment = experiment("exp-prefetch-inline");
+        String stored = variationKeyOtherThanHashed(experiment, user("u1"));
+        ForeignThreadStickyService service = new ForeignThreadStickyService();
+        service.store.put("id||u1", storedAssignment("u1", "exp-prefetch-inline", stored));
+        GrowthBookClient client = new GrowthBookClient(Options.builder().asyncStickyBucketService(service).build());
+        try {
+            UserContext prefetched = client.prefetchStickyBuckets(user("u1")).get(10, TimeUnit.SECONDS);
+
+            ExperimentResult<String> async = client.runAsync(experiment, prefetched).get(10, TimeUnit.SECONDS);
+            ExperimentResult<String> sync = client.run(experiment, prefetched);
+
+            assertEquals(stored, async.getKey(), "runAsync must serve the stored variation");
+            assertEquals(stored, sync.getKey(), "run must serve the stored variation");
+            client.flushStickyBucketSaves().get(10, TimeUnit.SECONDS);
+            assertEquals(stored, service.store.get("id||u1").getAssignments().get("exp-prefetch-inline__0"),
+                    "the stored variation must not be replaced");
+            assertEquals(0, service.saveCalls.get());
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void aPrefetchedDocumentStillCountsWhenAnotherAttributeIsReadOnDemand() throws Exception {
+        // The prefetch covers "id" (configured); the experiment's hash attribute "deviceId" is read
+        // on demand. The stored assignment sits under the fallback attribute, in the prefetched document.
+        Experiment<String> experiment = Experiment.<String>builder()
+                .key("exp-prefetch-fallback")
+                .hashAttribute("deviceId")
+                .fallbackAttribute("id")
+                .variations(new ArrayList<>(Arrays.asList("control", "treatment")))
+                .meta(new ArrayList<>(Arrays.asList(
+                        VariationMeta.builder().key("control").build(),
+                        VariationMeta.builder().key("treatment").build())))
+                .build();
+        UserContext user = UserContext.builder().attributesJson("{\"id\":\"u1\",\"deviceId\":\"d1\"}").build();
+        String stored = variationKeyOtherThanHashed(experiment, user);
+        ForeignThreadStickyService service = new ForeignThreadStickyService();
+        service.store.put("id||u1", storedAssignment("u1", "exp-prefetch-fallback", stored));
+        GrowthBookClient client = new GrowthBookClient(stickyOptions(service, null));
+        try {
+            UserContext prefetched = client.prefetchStickyBuckets(user).get(10, TimeUnit.SECONDS);
+
+            assertEquals(stored, client.runAsync(experiment, prefetched).get(10, TimeUnit.SECONDS).getKey());
+            assertEquals(stored, client.run(experiment, prefetched).getKey());
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void aPrefetchedContextReadsAnAttributeThatOnlyLaterFeaturesHashOn() throws Exception {
+        // The prefetch runs while the only feature experiment hashes on "id". A refresh then adds one
+        // hashing on "deviceId", which the prefetch never read.
+        Experiment<String> experiment = Experiment.<String>builder()
+                .key("exp-prefetch-refresh")
+                .hashAttribute("deviceId")
+                .variations(new ArrayList<>(Arrays.asList("control", "treatment")))
+                .meta(new ArrayList<>(Arrays.asList(
+                        VariationMeta.builder().key("control").build(),
+                        VariationMeta.builder().key("treatment").build())))
+                .build();
+        UserContext user = UserContext.builder().attributesJson("{\"id\":\"u1\",\"deviceId\":\"d1\"}").build();
+        String stored = variationKeyOtherThanHashed(experiment, user);
+        ForeignThreadStickyService service = new ForeignThreadStickyService();
+        service.store.put("deviceId||d1", new StickyAssignmentsDocument("deviceId", "d1",
+                new HashMap<>(Collections.singletonMap("exp-prefetch-refresh__0", stored))));
+        WireMockServer wireMock = featuresServer();
+        GrowthBookClient client = new GrowthBookClient(Options.builder()
+                .apiHost("http://localhost:" + wireMock.port())
+                .clientKey(CLIENT_KEY)
+                .asyncStickyBucketService(service)
+                .build());
+        try {
+            assertTrue(client.initialize());
+            UserContext prefetched = client.prefetchStickyBuckets(user).get(10, TimeUnit.SECONDS);
+            wireMock.stubFor(get(urlPathMatching("/api/features/.*"))
+                    .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                            .withBody("{\"features\":{\"device-feature\":{\"defaultValue\":\"control\",\"rules\":["
+                                    + "{\"key\":\"exp-device\",\"hashAttribute\":\"deviceId\","
+                                    + "\"variations\":[\"control\",\"treatment\"]}]}}}")));
+            client.refreshFeatures(RefreshMode.FORCE);
+
+            assertEquals(stored, client.runAsync(experiment, prefetched).get(10, TimeUnit.SECONDS).getKey());
+            assertEquals(stored, client.run(experiment, prefetched).getKey());
+            client.flushStickyBucketSaves().get(10, TimeUnit.SECONDS);
+            assertEquals(0, service.saveCalls.get(), "the stored variation must not be replaced");
+        } finally {
+            client.shutdown();
+            wireMock.stop();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void aFailedReadForAPrefetchedContextsInlineExperimentSavesNothing() throws Exception {
+        Experiment<String> experiment = experiment("exp-prefetch-inline-fail");
+        String stored = variationKeyOtherThanHashed(experiment, user("u1"));
+        ForeignThreadStickyService service = new ForeignThreadStickyService();
+        service.store.put("id||u1", storedAssignment("u1", "exp-prefetch-inline-fail", stored));
+        GrowthBookClient client = new GrowthBookClient(Options.builder().asyncStickyBucketService(service).build());
+        try {
+            UserContext prefetched = client.prefetchStickyBuckets(user("u1")).get(10, TimeUnit.SECONDS);
+            service.failFetches = true;
+
+            assertNotNull(client.runAsync(experiment, prefetched).get(10, TimeUnit.SECONDS).getValue());
+            assertNotNull(client.run(experiment, prefetched).getValue());
+
+            client.flushStickyBucketSaves().get(10, TimeUnit.SECONDS);
+            assertEquals(0, service.saveCalls.get(), "a failed read is never followed by a save");
+            assertEquals(stored, service.store.get("id||u1").getAssignments().get("exp-prefetch-inline-fail__0"));
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void aContextThatAlreadyCarriesTheInlineExperimentsDocumentIsNotReadAgain() throws Exception {
+        Experiment<String> experiment = experiment("exp-preloaded-inline");
+        String stored = variationKeyOtherThanHashed(experiment, user("u1"));
+        ForeignThreadStickyService service = new ForeignThreadStickyService();
+        Map<String, StickyAssignmentsDocument> preloaded = new HashMap<>();
+        preloaded.put("id||u1", storedAssignment("u1", "exp-preloaded-inline", stored));
+        UserContext user = UserContext.builder()
+                .attributesJson("{\"id\":\"u1\"}")
+                .stickyBucketAssignmentDocs(preloaded)
+                .build();
+        GrowthBookClient client = new GrowthBookClient(Options.builder().asyncStickyBucketService(service).build());
+        try {
+            assertEquals(stored, client.runAsync(experiment, user).get(10, TimeUnit.SECONDS).getKey());
+            assertEquals(stored, client.run(experiment, user).getKey());
+            assertEquals(0, service.fetchCalls.size(), "the caller supplied the document: no store read");
+        } finally {
+            client.shutdown();
+        }
+    }
+
     // ------------------------------------------------------------- runAsync
 
     @Test
@@ -1095,6 +1243,7 @@ class GrowthBookClientAsyncApiTest {
         final List<Map<String, String>> fetchCalls = new CopyOnWriteArrayList<>();
         final AtomicInteger saveCalls = new AtomicInteger();
         volatile CountDownLatch fetchGate = null;
+        volatile boolean hangFetches = false; // when set, reads never complete
         volatile boolean failFetches = false;
 
         @Override
@@ -1113,6 +1262,9 @@ class GrowthBookClientAsyncApiTest {
         public CompletionStage<Map<String, StickyAssignmentsDocument>> getAllAssignments(Map<String, String> attributes) {
             fetchCalls.add(attributes);
             CompletableFuture<Map<String, StickyAssignmentsDocument>> pending = new CompletableFuture<>();
+            if (hangFetches) {
+                return pending;
+            }
             CountDownLatch gate = fetchGate;
             Thread completer = new Thread(() -> {
                 try {
@@ -1159,6 +1311,28 @@ class GrowthBookClientAsyncApiTest {
         @Override
         public Map<String, StickyAssignmentsDocument> getAllAssignments(Map<String, String> attributes) {
             throw new IllegalStateException("store unavailable");
+        }
+    }
+
+    /**
+     * Releases {@code gate} when a caller starts waiting for termination, then waits until the running
+     * work has ended. The caller's own timeout is ignored, so a slow machine cannot cut the wait
+     * short; the 10 seconds are only a failure guard.
+     */
+    private static final class ReleasingOnAwaitExecutor extends ThreadPoolExecutor {
+        private final CountDownLatch gate;
+        private volatile boolean awaited;
+
+        ReleasingOnAwaitExecutor(CountDownLatch gate) {
+            super(2, 2, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+            this.gate = gate;
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+            awaited = true;
+            gate.countDown();
+            return super.awaitTermination(10, TimeUnit.SECONDS);
         }
     }
 }

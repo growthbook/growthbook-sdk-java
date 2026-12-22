@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -15,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 class RefreshPollerTest {
 
@@ -97,5 +99,45 @@ class RefreshPollerTest {
 
         // When / Then
         assertDoesNotThrow(poller::stop);
+    }
+
+    @Test
+    @DisplayName("Does not start after it was stopped")
+    void doesNotStartAfterStop() {
+        // Given
+        AtomicInteger schedulersCreated = new AtomicInteger();
+        RefreshPoller poller = new RefreshPoller(() -> {
+        }, FIXED_CLOCK);
+        poller.setSchedulerFactory(() -> {
+            schedulersCreated.incrementAndGet();
+            return mock(ScheduledExecutorService.class);
+        });
+        poller.stop();
+
+        // When
+        poller.start(60);
+
+        // Then
+        assertEquals(0, schedulersCreated.get());
+    }
+
+    @Test
+    @DisplayName("Schedules polling once when started twice")
+    void schedulesOnceWhenStartedTwice() {
+        // Given
+        AtomicInteger schedulersCreated = new AtomicInteger();
+        RefreshPoller poller = new RefreshPoller(() -> {
+        }, FIXED_CLOCK);
+        poller.setSchedulerFactory(() -> {
+            schedulersCreated.incrementAndGet();
+            return mock(ScheduledExecutorService.class);
+        });
+
+        // When
+        poller.start(60);
+        poller.start(60);
+
+        // Then
+        assertEquals(1, schedulersCreated.get());
     }
 }

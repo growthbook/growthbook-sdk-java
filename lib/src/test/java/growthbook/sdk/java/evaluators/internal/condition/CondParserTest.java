@@ -9,16 +9,55 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 class CondParserTest {
 
     private static final CondScope NO_GROUPS = new CondScope(null);
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"a\": 2, \"b\": {\"$regex\": \"x\"}}",
+            "{\"$and\": [{\"a\": 2}, {\"b\": {\"$regex\": \"x\"}}]}",
+            "{\"$or\": [{\"a\": 1}, {\"b\": {\"$regex\": \"x\"}}]}",
+            "{\"b\": {\"$eq\": \"y\", \"$regex\": \"x\"}}"
+    })
+    @DisplayName("Does not parse an operator that evaluation never reaches")
+    void doesNotParseUnreachedOperator(String condition) {
+        try (MockedStatic<Operators> operators = mockStatic(Operators.class, Mockito.CALLS_REAL_METHODS)) {
+            // When
+            CondParser.parse(json(condition)).eval(json("{\"a\": 1, \"b\": \"x\"}"), NO_GROUPS);
+
+            // Then
+            operators.verify(() -> Operators.parse(eq("$regex"), any()), never());
+        }
+    }
+
+    @Test
+    @DisplayName("Parses an operator once however many array elements it tests")
+    void parsesReachedOperatorOnce() {
+        try (MockedStatic<Operators> operators = mockStatic(Operators.class, Mockito.CALLS_REAL_METHODS)) {
+            // When
+            Boolean result = CondParser.parse(json("{\"a\": {\"$elemMatch\": {\"$regex\": \"x\"}}}"))
+                    .eval(json("{\"a\": [\"p\", \"q\", \"x\"]}"), NO_GROUPS);
+
+            // Then
+            assertTrue(result);
+            operators.verify(() -> Operators.parse(eq("$regex"), any()), times(1));
+        }
+    }
 
     @Test
     @DisplayName("Does not evaluate a malformed $or once an earlier entry fails")

@@ -27,6 +27,12 @@ import java.util.Map;
 @Slf4j
 public final class ClientCore {
 
+    /**
+     * Exposures remembered per instance. An undersized tracker evicts exposures that are still in
+     * use and reports them again, which skews results for an instance with many experiments.
+     */
+    private static final int MAX_TRACKED_EXPOSURES = 10_000;
+
     private final PluginRegistry plugins;
     private final ExperimentTracker tracker;
     private final ExperimentSubscriptionManager subscriptions = new ExperimentSubscriptionManager();
@@ -37,15 +43,7 @@ public final class ClientCore {
      * @param plugins the instance's plugins, initialized by {@link #startPlugins()}
      */
     public ClientCore(@Nullable List<GrowthBookPlugin> plugins) {
-        this(plugins, new ExperimentTracker());
-    }
-
-    /**
-     * @param plugins the instance's plugins, initialized by {@link #startPlugins()}
-     * @param tracker the exposure tracker shared by every evaluation of the instance
-     */
-    public ClientCore(@Nullable List<GrowthBookPlugin> plugins, ExperimentTracker tracker) {
-        this(plugins, tracker, new FeatureEvaluator(), new ExperimentEvaluator());
+        this(plugins, new FeatureEvaluator(), new ExperimentEvaluator());
     }
 
     /**
@@ -54,13 +52,8 @@ public final class ClientCore {
      * @param experimentEvaluator the experiment evaluator, replaceable for tests
      */
     public ClientCore(@Nullable List<GrowthBookPlugin> plugins, FeatureEvaluator featureEvaluator, ExperimentEvaluator experimentEvaluator) {
-        this(plugins, new ExperimentTracker(), featureEvaluator, experimentEvaluator);
-    }
-
-    private ClientCore(@Nullable List<GrowthBookPlugin> plugins, ExperimentTracker tracker,
-                       FeatureEvaluator featureEvaluator, ExperimentEvaluator experimentEvaluator) {
         this.plugins = new PluginRegistry(plugins);
-        this.tracker = tracker;
+        this.tracker = new ExperimentTracker(MAX_TRACKED_EXPOSURES);
         this.featureEvaluator = featureEvaluator;
         this.experimentEvaluator = experimentEvaluator;
     }

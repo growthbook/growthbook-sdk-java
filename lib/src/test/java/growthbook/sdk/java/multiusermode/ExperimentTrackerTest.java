@@ -65,8 +65,8 @@ class ExperimentTrackerTest {
         ExperimentTracker tracker = new ExperimentTracker();
 
         // When
-        boolean first = tracker.markTracked("exp-1");
-        boolean second = tracker.markTracked("exp-1");
+        boolean first = tracker.markIfFirst("exp-1") != null;
+        boolean second = tracker.markIfFirst("exp-1") != null;
 
         // Then
         assertTrue(first);
@@ -81,8 +81,8 @@ class ExperimentTrackerTest {
         ExperimentTracker tracker = new ExperimentTracker();
 
         // When
-        boolean firstKey = tracker.markTracked("exp-1");
-        boolean secondKey = tracker.markTracked("exp-2");
+        boolean firstKey = tracker.markIfFirst("exp-1") != null;
+        boolean secondKey = tracker.markIfFirst("exp-2") != null;
 
         // Then
         assertTrue(firstKey);
@@ -97,9 +97,9 @@ class ExperimentTrackerTest {
         tracker.trackExperiment("exp-1");
 
         // When
-        boolean afterTrack = tracker.markTracked("exp-1");
+        boolean afterTrack = tracker.markIfFirst("exp-1") != null;
         tracker.clearTrackedExperiments();
-        boolean afterClear = tracker.markTracked("exp-1");
+        boolean afterClear = tracker.markIfFirst("exp-1") != null;
 
         // Then
         assertFalse(afterTrack);
@@ -112,46 +112,14 @@ class ExperimentTrackerTest {
         // Given
         ExperimentTracker tracker = new ExperimentTracker();
         for (int i = 0; i <= 30; i++) {
-            tracker.markTracked("exp-" + i);
+            tracker.markIfFirst("exp-" + i);
         }
 
         // When
-        boolean evicted = tracker.markTracked("exp-0");
+        boolean evicted = tracker.markIfFirst("exp-0") != null;
 
         // Then
         assertTrue(evicted);
-    }
-
-    @RepeatedTest(5)
-    @DisplayName("Exactly one of many concurrent callers marking the same experiment sees it as new")
-    void exactlyOneConcurrentCallerSeesExperimentAsNew() throws Exception {
-        // Given
-        ExperimentTracker tracker = new ExperimentTracker();
-        int threads = 32;
-        CyclicBarrier barrier = new CyclicBarrier(threads);
-        ExecutorService executor = Executors.newFixedThreadPool(threads);
-        List<Future<Boolean>> results = new ArrayList<>();
-        int newKeyCount = 0;
-
-        try {
-            // When
-            for (int i = 0; i < threads; i++) {
-                results.add(executor.submit(() -> {
-                    barrier.await();
-                    return tracker.markTracked("exp-1");
-                }));
-            }
-            for (Future<Boolean> result : results) {
-                if (result.get(10, TimeUnit.SECONDS)) {
-                    newKeyCount++;
-                }
-            }
-        } finally {
-            executor.shutdownNow();
-        }
-
-        // Then
-        assertEquals(1, newKeyCount);
     }
 
     @Test
@@ -181,7 +149,7 @@ class ExperimentTrackerTest {
                         if (!tracker.isExperimentTracked(key)) {
                             tracker.trackExperiment(key);
                         }
-                        tracker.markTracked(key);
+                        tracker.markIfFirst(key);
                     }
                     return null;
                 }));

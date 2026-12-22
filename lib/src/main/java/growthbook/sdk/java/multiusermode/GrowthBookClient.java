@@ -63,6 +63,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -123,14 +124,47 @@ public class GrowthBookClient {
      * @param opts client options; null falls back to default options
      */
     public GrowthBookClient(Options opts) {
-        this(opts, Clock.systemUTC());
+        this(opts, Clock.systemUTC(), null, null);
     }
 
     /**
-     * @param opts  client options; null falls back to default options
+     * Test seam.
+     *
      * @param clock time source for diagnostics and initialization-error timestamps
      */
     GrowthBookClient(Options opts, Clock clock) {
+        this(opts, clock, null, null);
+    }
+
+    /**
+     * Test seam.
+     *
+     * @param stickyTimeoutScheduler replaces the timer thread behind
+     *                               {@link Options#getStickyBucketTimeout()}, so a test decides when
+     *                               a sticky bucket store call times out; null for the timer thread
+     */
+    GrowthBookClient(Options opts, @Nullable ScheduledExecutorService stickyTimeoutScheduler) {
+        this(opts, Clock.systemUTC(), stickyTimeoutScheduler, null);
+    }
+
+    /**
+     * Test seam.
+     *
+     * @param stickyTimeoutScheduler see {@link #GrowthBookClient(Options, ScheduledExecutorService)}
+     * @param ownedAsyncExecutor     replaces the executor the client creates and shuts down itself, so
+     *                               a test decides when work running on it ends; null for the default
+     *                               one. Unused when {@link Options#getAsyncExecutor()} is set
+     */
+    GrowthBookClient(Options opts,
+                     @Nullable ScheduledExecutorService stickyTimeoutScheduler,
+                     @Nullable ExecutorService ownedAsyncExecutor) {
+        this(opts, Clock.systemUTC(), stickyTimeoutScheduler, ownedAsyncExecutor);
+    }
+
+    private GrowthBookClient(Options opts,
+                             Clock clock,
+                             @Nullable ScheduledExecutorService stickyTimeoutScheduler,
+                             @Nullable ExecutorService ownedAsyncExecutor) {
         this.options = opts == null ? Options.builder().build() : opts;
         this.clock = clock;
 
@@ -147,7 +181,7 @@ public class GrowthBookClient {
 
         Executor configuredExecutor = this.options.getAsyncExecutor();
         if (configuredExecutor == null) {
-            this.ownedAsyncExecutor = newOwnedAsyncExecutor();
+            this.ownedAsyncExecutor = ownedAsyncExecutor != null ? ownedAsyncExecutor : newOwnedAsyncExecutor();
             this.asyncExecutor = this.ownedAsyncExecutor;
         } else {
             this.ownedAsyncExecutor = null;
@@ -170,12 +204,13 @@ public class GrowthBookClient {
                     callerThreadService,
                     this.options.getStickyBucketCacheTtlSeconds(),
                     this.options.getStickyBucketCacheSize(),
-                    this.options.getStickyBucketTimeout().toMillis());
+                    this.options.getStickyBucketTimeout().toMillis(),
+                    stickyTimeoutScheduler);
         } else {
             this.stickyBucketManager = null;
         }
 
-        this.core = new ClientCore(this.options.getPlugins(), new ExperimentTracker(10_000));
+        this.core = new ClientCore(this.options.getPlugins());
         this.core.startPlugins();
     }
 
@@ -288,7 +323,7 @@ public class GrowthBookClient {
                 this.lastInitializationErrorAtMillis.set(0);
             }
             return ready;
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
             recordInitializationFailure(e);
             log.error("Failed to initialize growthbook instance", e);
             return false;
@@ -550,7 +585,7 @@ public class GrowthBookClient {
         try {
             Object evaluatedValue = core.evalFeature(featureKey, gsonDeserializableClass, getEvalContext(userContext)).getValue();
             return FeatureValues.convert(evaluatedValue, defaultValue, gsonDeserializableClass);
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
             log.error("Feature value evaluation failed for {}; returning default", featureKey, e);
             return defaultValue;
         }
@@ -779,7 +814,7 @@ public class GrowthBookClient {
             try {
                 Object evaluatedValue = core.evalFeature(featureKey, gsonDeserializableClass, evalContext).getValue();
                 return FeatureValues.convert(evaluatedValue, defaultValue, gsonDeserializableClass);
-            } catch (RuntimeException e) {
+            } catch (Exception e) {
                 log.error("Async feature value evaluation failed for {}; returning default", featureKey, e);
                 return defaultValue;
             }
@@ -1011,18 +1046,17 @@ public class GrowthBookClient {
         // landing mid-read cannot pair new rules with documents fetched for the old identifiers.
         GlobalContext snapshot = this.globalContextManager.getCurrentGlobalContext();
         boolean stickyReadFailed = false;
-        if (this.stickyBucketManager != null && safeUserContext.getStickyBucketAssignmentDocs() == null) {
+        Map<String, String> identifiers =
+                stickyIdentifiersToRead(safeUserContext, snapshot, inlineIdentifierAttributes);
+        if (identifiers != null) {
             // Scoped read: fetch the user's sticky docs through the manager (coalesced, cached,
             // overlaid with this process's own writes) and populate the context so the managers' own
             // synchronous preload skips. A blocking service is read on this thread.
-            JsonObject mergedAttributes = mergeGlobalAttributes(safeUserContext.getAttributes());
-            Map<String, String> identifiers =
-                    stickyIdentifierAttributesFor(mergedAttributes, snapshot, inlineIdentifierAttributes);
             Map<String, StickyAssignmentsDocument> docs = fetchStickyDocsBlocking(identifiers);
             stickyReadFailed = docs == null;
             UserContext scoped = safeUserContext.withAttributes(safeUserContext.getAttributes());
-            scoped.setStickyBucketAssignmentDocs(
-                    stickyReadFailed ? this.stickyBucketManager.localAssignments(identifiers) : docs);
+            scoped.setStickyBucketAssignmentDocs(withCarriedDocs(safeUserContext,
+                    stickyReadFailed ? this.stickyBucketManager.localAssignments(identifiers) : docs));
             safeUserContext = scoped;
         }
         return buildEvalContext(safeUserContext, snapshot, stickyWriter(stickyReadFailed, true));
@@ -1057,12 +1091,12 @@ public class GrowthBookClient {
             // sticky bucket service, so building the context fails before anything is evaluated.
             return supplyOnExecutor(() -> buildEvalContext(safeUserContext, snapshot, stickyWriter(false, false)));
         }
-        if (this.stickyBucketManager == null || safeUserContext.getStickyBucketAssignmentDocs() != null) {
+        Map<String, String> identifiers =
+                stickyIdentifiersToRead(safeUserContext, snapshot, inlineIdentifierAttributes);
+        if (identifiers == null) {
             return CompletableFuture.completedFuture(
                     buildEvalContext(safeUserContext, snapshot, stickyWriter(false, false)));
         }
-        Map<String, String> identifiers = stickyIdentifierAttributesFor(
-                mergeGlobalAttributes(safeUserContext.getAttributes()), snapshot, inlineIdentifierAttributes);
         UserContext scoped = safeUserContext.withAttributes(safeUserContext.getAttributes());
         // handleAsync (not thenApplyAsync) so BOTH success and failure hop to the executor: a failing
         // store must not run evaluation or caller continuations on its own completion thread, for
@@ -1079,10 +1113,74 @@ public class GrowthBookClient {
                         logFailedStickyRead(error instanceof CompletionException && error.getCause() != null
                                 ? error.getCause() : error);
                     }
-                    scoped.setStickyBucketAssignmentDocs(
-                            stickyReadFailed ? this.stickyBucketManager.localAssignments(identifiers) : docs);
+                    scoped.setStickyBucketAssignmentDocs(withCarriedDocs(safeUserContext,
+                            stickyReadFailed ? this.stickyBucketManager.localAssignments(identifiers) : docs));
                     return buildEvalContext(scoped, snapshot, stickyWriter(stickyReadFailed, false));
                 }, this.asyncExecutor);
+    }
+
+    /**
+     * The identifier attributes whose sticky bucket documents an evaluation has to read, or
+     * {@code null} when there is nothing to read.
+     *
+     * <p>A context that already carries documents was prefetched, or filled in by the caller. The
+     * only documents it can lack are those for an inline experiment's identifiers. A prefetched
+     * context records the identifiers it read. A caller-filled one is taken to cover the attributes
+     * the loaded features' experiments hash on and the configured ones. Evaluating without a
+     * missing document would bucket the user again and replace the stored assignment.
+     */
+    @Nullable
+    private Map<String, String> stickyIdentifiersToRead(UserContext userContext, GlobalContext snapshot,
+                                                        Set<String> inlineIdentifierAttributes) {
+        if (this.stickyBucketManager == null) {
+            return null;
+        }
+        Map<String, StickyAssignmentsDocument> carried = userContext.getStickyBucketAssignmentDocs();
+        if (carried == null) {
+            return stickyIdentifierAttributesFor(
+                    mergeGlobalAttributes(userContext.getAttributes()), snapshot, inlineIdentifierAttributes);
+        }
+        if (inlineIdentifierAttributes.isEmpty()) {
+            return null;
+        }
+        Map<String, String> identifiers = StickyAttributeValues.of(
+                mergeGlobalAttributes(userContext.getAttributes()), inlineIdentifierAttributes);
+        if (carried instanceof PrefetchedStickyDocs) {
+            identifiers.entrySet().removeAll(((PrefetchedStickyDocs) carried).identifiersRead.entrySet());
+        } else {
+            identifiers.keySet().removeAll(resolveStickyIdentifierAttributes(snapshot));
+        }
+        identifiers.entrySet().removeIf(
+                identifier -> carried.containsKey(identifier.getKey() + "||" + identifier.getValue()));
+        return identifiers.isEmpty() ? null : identifiers;
+    }
+
+    /**
+     * The documents of a prefetched context, with the identifiers (attribute name to value) the
+     * prefetch read. An identifier that was read and has no document needs no second read; one that
+     * was not read does, even if the features loaded since then hash on it.
+     */
+    private static final class PrefetchedStickyDocs extends ConcurrentHashMap<String, StickyAssignmentsDocument> {
+        private static final long serialVersionUID = 1L;
+
+        private final Map<String, String> identifiersRead;
+
+        PrefetchedStickyDocs(Map<String, StickyAssignmentsDocument> docs, Map<String, String> identifiersRead) {
+            super(docs);
+            this.identifiersRead = new HashMap<>(identifiersRead);
+        }
+    }
+
+    /** The documents just read, added to those the context already carried. */
+    private static Map<String, StickyAssignmentsDocument> withCarriedDocs(
+            UserContext userContext, Map<String, StickyAssignmentsDocument> read) {
+        Map<String, StickyAssignmentsDocument> carried = userContext.getStickyBucketAssignmentDocs();
+        if (carried == null) {
+            return read;
+        }
+        Map<String, StickyAssignmentsDocument> all = new HashMap<>(carried);
+        all.putAll(read);
+        return all;
     }
 
     private EvaluationContext buildEvalContext(UserContext safeUserContext, GlobalContext snapshot,
@@ -1145,8 +1243,9 @@ public class GrowthBookClient {
      *
      * <p>The read covers the attributes the loaded features' experiments hash on, plus
      * {@code Options.stickyBucketIdentifierAttributes}. An inline experiment later passed to
-     * {@code run} with this context is covered only if its hash attribute is one of those; list it
-     * in {@code stickyBucketIdentifierAttributes} otherwise, or its stored assignment is not read.
+     * {@code run} with this context that hashes on another attribute reads that attribute's
+     * document when it is evaluated. List the attribute in {@code stickyBucketIdentifierAttributes}
+     * to have the prefetch cover it.
      *
      * @param userContext the request-scoped user context to prefetch for
      * @return a future completing with the same context, docs populated
@@ -1161,7 +1260,7 @@ public class GrowthBookClient {
                 mergeGlobalAttributes(context.getAttributes()), snapshot, Collections.<String>emptySet());
         return this.stickyBucketManager.fetchAssignments(identifiers)
                 .thenApply(docs -> {
-                    context.setStickyBucketAssignmentDocs(docs);
+                    context.setStickyBucketAssignmentDocs(new PrefetchedStickyDocs(docs, identifiers));
                     return context;
                 });
     }
