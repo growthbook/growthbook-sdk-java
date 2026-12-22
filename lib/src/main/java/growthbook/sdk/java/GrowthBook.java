@@ -74,7 +74,10 @@ public class GrowthBook implements IGrowthBook {
     private boolean stickyBucketReadFailed;
     private final Map<String, AssignedExperiment> assigned;
     private final PluginRegistry pluginRegistry;
-    private final ExperimentTracker experimentTracker = new ExperimentTracker();
+
+    /** Exposure dedup shared by feature evaluation, prerequisites and {@link #run}. */
+    private final ExperimentTracker experimentTracker = new ExperimentTracker(10_000);
+
     private RemoteEvalService remoteEvalService;
     private RemoteEvalCache remoteEvalCache;
 

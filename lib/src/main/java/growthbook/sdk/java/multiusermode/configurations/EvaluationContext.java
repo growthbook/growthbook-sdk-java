@@ -45,7 +45,7 @@ public class EvaluationContext {
     @Nullable
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
-    private ExperimentTracker experimentTracker = new ExperimentTracker();
+    private ExperimentTracker experimentTracker = new ExperimentTracker(10_000);
 
     /**
      * Persistence seam for newly assigned sticky bucket documents, set by the
