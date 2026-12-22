@@ -290,7 +290,7 @@ public class GrowthBookClient {
                 this.lastInitializationErrorAtMillis.set(0);
             }
             return ready;
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
             recordInitializationFailure(e);
             log.error("Failed to initialize growthbook instance", e);
             return false;
@@ -552,7 +552,7 @@ public class GrowthBookClient {
         try {
             Object evaluatedValue = core.evalFeature(featureKey, gsonDeserializableClass, getEvalContext(userContext)).getValue();
             return FeatureValues.convert(evaluatedValue, defaultValue, gsonDeserializableClass);
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
             log.error("Feature value evaluation failed for {}; returning default", featureKey, e);
             return defaultValue;
         }
@@ -781,7 +781,7 @@ public class GrowthBookClient {
             try {
                 Object evaluatedValue = core.evalFeature(featureKey, gsonDeserializableClass, evalContext).getValue();
                 return FeatureValues.convert(evaluatedValue, defaultValue, gsonDeserializableClass);
-            } catch (RuntimeException e) {
+            } catch (Exception e) {
                 log.error("Async feature value evaluation failed for {}; returning default", featureKey, e);
                 return defaultValue;
             }

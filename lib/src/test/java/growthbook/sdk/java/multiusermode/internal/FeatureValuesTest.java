@@ -156,6 +156,19 @@ class FeatureValuesTest {
         assertSame(defaultValue, belowMin);
     }
 
+    @Test
+    @DisplayName("Falls back to the default when the target class is null")
+    void fallsBackForNullClass() {
+        // Given
+        String defaultValue = "fallback";
+
+        // When
+        String converted = FeatureValues.convert("value", defaultValue, null);
+
+        // Then
+        assertSame(defaultValue, converted);
+    }
+
     private static final class Banner {
         private String title;
     }

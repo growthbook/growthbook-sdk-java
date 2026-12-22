@@ -52,7 +52,8 @@ final class FeatureEvaluation {
             }
             stack().enter(key);
             return stack().memoize(key, resolve(key, valueTypeClass, unknownFeatureResult));
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
+            // Not only RuntimeException: a Kotlin callback can throw a checked exception undeclared.
             log.error("Evaluating feature '{}' failed; treating it as unknown.", key, e);
             return stack().memoize(key, unknownFeatureResult);
         }

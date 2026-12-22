@@ -53,7 +53,7 @@ public final class FeatureValues {
             T converted = json.gson.fromJson(json.gson.toJson(value), type);
             return converted != null ? converted : defaultValue;
         } catch (RuntimeException e) {
-            log.error("Feature value {} does not deserialize into {}: {}", value, type.getName(), e.getMessage());
+            log.error("Feature value {} does not deserialize into {}: {}", value, type, e.getMessage());
             return defaultValue;
         }
     }

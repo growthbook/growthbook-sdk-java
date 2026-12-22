@@ -83,7 +83,8 @@ public final class ExperimentSubscriptionManager {
         for (ExperimentRunCallback callback : this.callbacks) {
             try {
                 callback.onRun(experiment, result);
-            } catch (RuntimeException e) {
+            } catch (Exception e) {
+                // Not only RuntimeException: a Kotlin callback can throw a checked exception undeclared.
                 log.error("Experiment run callback failed for experiment={}", experiment.getKey(), e);
             }
         }

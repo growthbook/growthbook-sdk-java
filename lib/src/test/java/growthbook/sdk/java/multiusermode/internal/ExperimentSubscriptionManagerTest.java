@@ -6,6 +6,7 @@ import growthbook.sdk.java.model.ExperimentResult;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -83,6 +84,22 @@ class ExperimentSubscriptionManagerTest {
         assertEquals(1, callback.runs.size());
     }
 
+    @Test
+    @DisplayName("Keeps notifying the other subscribers when one throws an undeclared checked exception")
+    void isolatesSubscriberThrowingCheckedException() {
+        // Given
+        ExperimentSubscriptionManager manager = new ExperimentSubscriptionManager();
+        manager.subscribe(new CheckedThrowingCallback());
+        RecordingCallback callback = new RecordingCallback();
+        manager.subscribe(callback);
+
+        // When
+        manager.publishIfChanged(experiment("exp-1"), result(1));
+
+        // Then
+        assertEquals(1, callback.runs.size());
+    }
+
     private static Experiment<String> experiment(String key) {
         return Experiment.<String>builder().key(key).build();
     }
@@ -97,6 +114,21 @@ class ExperimentSubscriptionManagerTest {
         @Override
         public <T> void onRun(Experiment<T> experiment, ExperimentResult<T> result) {
             runs.add(result.getVariationId());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> void throwUndeclared(Throwable error) throws E {
+        throw (E) error;
+    }
+
+    /**
+     * Throws a checked exception without declaring it, as a Kotlin callback can.
+     */
+    private static final class CheckedThrowingCallback implements ExperimentRunCallback {
+        @Override
+        public <T> void onRun(Experiment<T> experiment, ExperimentResult<T> result) {
+            ExperimentSubscriptionManagerTest.<RuntimeException>throwUndeclared(new IOException("subscriber failed"));
         }
     }
 
