@@ -210,6 +210,50 @@ class FeatureRefreshEngineLifecycleTest {
     }
 
     @Test
+    @DisplayName("Applies a forced refresh that was in flight while initialize loaded fresh cached features")
+    void appliesForcedRefreshInFlightDuringCacheLoad() throws Exception {
+        // Given
+        TimestampedCacheManager freshCache = new TimestampedCacheManager(clock.millis());
+        freshCache.saveContent(ENDPOINTS.cacheKey(), BODY);
+        FeatureRefreshEngine engine = wire(builder()
+                .strategy(FeatureRefreshStrategy.STALE_WHILE_REVALIDATE)
+                .cache(new FeatureCacheStore(ENDPOINTS.cacheKey(), false, freshCache))
+                .backgroundFetchInterval(Duration.ofHours(1))
+                .build());
+        List<String> featuresWhileInFlight = new ArrayList<>();
+        transport.respond(ok(OTHER_BODY, Collections.<String, String>emptyMap()));
+        transport.beforeResponse = () -> {
+            initialize(engine);
+            featuresWhileInFlight.add(engine.snapshot().getFeaturesJson());
+        };
+
+        // When
+        engine.refresh(RefreshMode.FORCE, FeatureRefreshSource.MANUAL);
+
+        // Then
+        assertEquals(Collections.singletonList(FEATURES_JSON), featuresWhileInFlight);
+        assertEquals(1, transport.getUrls.size());
+        assertEquals(OTHER_FEATURES_JSON, engine.snapshot().getFeaturesJson());
+        assertEquals(OTHER_BODY, freshCache.loadCache(ENDPOINTS.cacheKey()));
+        assertTrue(lastEvent().isFeaturesChanged());
+    }
+
+    @Test
+    @DisplayName("Does not replace features from the server with a cached payload")
+    void doesNotReplaceServerFeaturesWithCachedPayload() throws Exception {
+        // Given
+        FeatureRefreshEngine engine = engine(FeatureRefreshStrategy.STALE_WHILE_REVALIDATE);
+        engine.applyResponse(OTHER_BODY, false);
+
+        // When
+        boolean changed = engine.applyResponse(BODY, true);
+
+        // Then
+        assertFalse(changed);
+        assertEquals(OTHER_FEATURES_JSON, engine.snapshot().getFeaturesJson());
+    }
+
+    @Test
     @DisplayName("Does not start polling when shut down while initializing")
     void doesNotStartPollingWhenShutDownWhileInitializing() throws Exception {
         // Given
@@ -507,6 +551,14 @@ class FeatureRefreshEngineLifecycleTest {
         assertTrue(transport.eventsClosed);
     }
 
+    private static void initialize(FeatureRefreshEngine engine) {
+        try {
+            engine.initialize(false);
+        } catch (FeatureFetchException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private FeatureRefreshEngine initializedSseEngine() throws FeatureFetchException {
         FeatureRefreshEngine engine = engine(FeatureRefreshStrategy.SERVER_SENT_EVENTS);
         transport.respond(ok(BODY, sseEnabled()));
@@ -627,6 +679,38 @@ class FeatureRefreshEngineLifecycleTest {
         @Override
         public void clearCache() {
             cleared = true;
+            store.clear();
+        }
+    }
+
+    /**
+     * Reports every payload as written at one fixed time.
+     */
+    private static final class TimestampedCacheManager implements GbCacheManager {
+        private final Map<String, String> store = new HashMap<>();
+        private final long updatedAtMillis;
+
+        TimestampedCacheManager(long updatedAtMillis) {
+            this.updatedAtMillis = updatedAtMillis;
+        }
+
+        @Override
+        public void saveContent(String key, String data) {
+            store.put(key, data);
+        }
+
+        @Override
+        public String loadCache(String key) {
+            return store.get(key);
+        }
+
+        @Override
+        public Long getLastUpdatedMillis(String key) {
+            return store.containsKey(key) ? updatedAtMillis : null;
+        }
+
+        @Override
+        public void clearCache() {
             store.clear();
         }
     }

@@ -71,6 +71,11 @@ public final class FeatureRefreshEngine {
 
     private static final String SSE_ENABLED = "enabled";
     private static final String ETAG = "ETag";
+    /**
+     * Below every {@link #nextRequestNumber()}: a cached payload never replaces one from the
+     * server, nor keeps a fetch already in flight from replacing it.
+     */
+    private static final long CACHED_PAYLOAD = 0;
 
     private final FeatureEndpoints endpoints;
     private final FeatureTransport transport;
@@ -392,7 +397,7 @@ public final class FeatureRefreshEngine {
      * @throws FeatureFetchException when the response is unusable
      */
     public boolean applyResponse(String responseJson, boolean fromCache) throws FeatureFetchException {
-        return applyResponse(responseJson, fromCache, nextRequestNumber(), null);
+        return applyResponse(responseJson, fromCache, fromCache ? CACHED_PAYLOAD : nextRequestNumber(), null);
     }
 
     private void fetchOnce(RefreshMode mode, FeatureRefreshSource source, long startedAtNanos) throws FeatureFetchException {
@@ -496,13 +501,12 @@ public final class FeatureRefreshEngine {
      * @return whether there are features after the attempt
      */
     private boolean loadCachedFeatures(AtomicBoolean changedOut) {
-        long requestNumber = nextRequestNumber();
         String cached = cache.load();
         if (cached == null) {
             return false;
         }
         try {
-            changedOut.set(applyResponse(cached, true, requestNumber, null));
+            changedOut.set(applyResponse(cached, true, CACHED_PAYLOAD, null));
             return hasFeatureData.get();
         } catch (FeatureFetchException | RuntimeException e) {
             log.warn("Failed to load cached features.", e);
@@ -522,7 +526,8 @@ public final class FeatureRefreshEngine {
      * <p>Callbacks run outside the lock and get the held features, which another thread may have
      * updated since.
      *
-     * @param requestNumber from {@link #nextRequestNumber()}, taken before the payload was requested
+     * @param requestNumber from {@link #nextRequestNumber()}, taken before the payload was requested,
+     *                      or {@link #CACHED_PAYLOAD}
      * @return whether the held features changed
      */
     private boolean applyResponse(String responseJson, boolean fromCache, long requestNumber, @Nullable String eTag) throws FeatureFetchException {
@@ -536,7 +541,7 @@ public final class FeatureRefreshEngine {
                 savedGroups != null ? savedGroups : new JsonObject());
         boolean changed = false;
         synchronized (applyLock) {
-            if (requestNumber > appliedRequestNumber) {
+            if (requestNumber >= appliedRequestNumber) {
                 appliedRequestNumber = requestNumber;
                 changed = publish(next);
                 if (!fromCache) {
