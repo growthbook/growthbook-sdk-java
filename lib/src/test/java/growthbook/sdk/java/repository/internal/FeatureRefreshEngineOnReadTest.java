@@ -22,6 +22,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +41,9 @@ class FeatureRefreshEngineOnReadTest {
     private static final String FEATURES_JSON = "{\"flag-a\":{\"defaultValue\":true}}";
     private static final String SAVED_GROUPS_JSON = "{\"group-1\":[\"user-1\"]}";
     private static final String BODY = "{\"features\":" + FEATURES_JSON + ",\"savedGroups\":" + SAVED_GROUPS_JSON + "}";
+
+    private static final String NEWER_FEATURES_JSON = "{\"flag-b\":{\"defaultValue\":false}}";
+    private static final String NEWER_BODY = "{\"features\":" + NEWER_FEATURES_JSON + "}";
 
     private final FakeTransport transport = new FakeTransport();
     private final FakeCacheManager cacheManager = new FakeCacheManager();
@@ -181,6 +185,57 @@ class FeatureRefreshEngineOnReadTest {
         assertEquals(1, transport.requestUrls.size());
     }
 
+    @Test
+    @DisplayName("Keeps the ETag of a newer forced refresh when the response to an older refresh on read arrives after it")
+    void keepsNewerETagWhenOlderReadResponseArrivesLater() throws Exception {
+        // Given
+        FeatureRefreshEngine engine = engine();
+        clock.advance(Duration.ofSeconds(TTL_SECONDS));
+        transport.respond(ok(NEWER_BODY, "newer-etag"));
+        transport.respond(ok(BODY, "older-etag"));
+        transport.whileFirstRequestIsInFlight = () -> forceRefresh(engine);
+
+        // When
+        engine.refreshIfExpiredOnRead();
+        engine.refresh(RefreshMode.DEFAULT, FeatureRefreshSource.MANUAL);
+
+        // Then
+        assertEquals("newer-etag", transport.requestHeaders.get(2).get("If-None-Match"));
+    }
+
+    @Test
+    @DisplayName("Keeps the snapshot, cached payload and callbacks on the newer features when an older response is dropped")
+    void keepsSnapshotCacheAndCallbacksOnNewerFeatures() {
+        // Given
+        FeatureRefreshEngine engine = engine();
+        List<String> callbackFeatures = new ArrayList<>();
+        engine.addCallback(new RecordingCallback(callbackFeatures));
+        clock.advance(Duration.ofSeconds(TTL_SECONDS));
+        transport.respond(ok(NEWER_BODY, null));
+        transport.respond(ok(BODY, null));
+        transport.whileFirstRequestIsInFlight = () -> forceRefresh(engine);
+
+        // When
+        engine.refreshIfExpiredOnRead();
+
+        // Then
+        assertEquals(2, transport.requestUrls.size());
+        assertEquals(NEWER_FEATURES_JSON, engine.snapshot().getFeaturesJson());
+        assertEquals(NEWER_BODY, cacheManager.store.get(ENDPOINTS.cacheKey()));
+        assertEquals(Arrays.asList(NEWER_FEATURES_JSON, NEWER_FEATURES_JSON), callbackFeatures);
+        assertTrue(listener.events.get(0).isFeaturesChanged());
+        assertTrue(listener.events.get(1).isSuccessful());
+        assertFalse(listener.events.get(1).isFeaturesChanged());
+    }
+
+    private static void forceRefresh(FeatureRefreshEngine engine) {
+        try {
+            engine.refresh(RefreshMode.FORCE, FeatureRefreshSource.MANUAL);
+        } catch (FeatureFetchException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private FeatureRefreshEngine engine() {
         return wire(builder().build());
     }
@@ -215,6 +270,8 @@ class FeatureRefreshEngineOnReadTest {
         private Object current;
         private final List<String> requestUrls = new ArrayList<>();
         private final List<Map<String, String>> requestHeaders = new ArrayList<>();
+        @Nullable
+        private Runnable whileFirstRequestIsInFlight;
 
         void respond(TransportResponse response) {
             script.add(response);
@@ -228,6 +285,11 @@ class FeatureRefreshEngineOnReadTest {
         public TransportResponse get(String url, Map<String, String> headers) throws IOException {
             requestUrls.add(url);
             requestHeaders.add(new HashMap<>(headers));
+            if (whileFirstRequestIsInFlight != null) {
+                Runnable action = whileFirstRequestIsInFlight;
+                whileFirstRequestIsInFlight = null;
+                action.run();
+            }
             if (!script.isEmpty()) {
                 current = script.poll();
             }
@@ -327,6 +389,24 @@ class FeatureRefreshEngineOnReadTest {
             if (reads++ < MAX_READS) {
                 engine.refreshIfExpiredOnRead();
             }
+        }
+    }
+
+    private static final class RecordingCallback implements FeatureRefreshCallback {
+        private final List<String> features;
+
+        RecordingCallback(List<String> features) {
+            this.features = features;
+        }
+
+        @Override
+        public void onRefresh(String featuresJson) {
+            features.add(featuresJson);
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            throw new AssertionError(throwable);
         }
     }
 

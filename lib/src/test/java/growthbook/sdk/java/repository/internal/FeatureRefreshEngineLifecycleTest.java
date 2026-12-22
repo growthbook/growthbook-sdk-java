@@ -368,6 +368,22 @@ class FeatureRefreshEngineLifecycleTest {
     }
 
     @Test
+    @DisplayName("Keeps features received over SSE when the response to an earlier fetch arrives after them")
+    void keepsSseFeaturesWhenEarlierFetchArrivesLater() throws Exception {
+        // Given
+        FeatureRefreshEngine engine = initializedSseEngine();
+        transport.respond(ok(BODY, sseEnabled()));
+        transport.beforeResponse = () -> transport.sseListener.onEvent("features", OTHER_BODY);
+
+        // When
+        engine.refresh(RefreshMode.DEFAULT, FeatureRefreshSource.MANUAL);
+
+        // Then
+        assertEquals(OTHER_FEATURES_JSON, engine.snapshot().getFeaturesJson());
+        engine.shutdown();
+    }
+
+    @Test
     @DisplayName("Notifies callbacks and listeners without changing features on an SSE event without payload")
     void notifiesWithoutChangingFeaturesOnSseEventWithoutPayload() throws Exception {
         // Given

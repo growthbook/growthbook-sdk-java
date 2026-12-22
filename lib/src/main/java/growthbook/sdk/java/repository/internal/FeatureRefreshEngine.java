@@ -103,6 +103,12 @@ public final class FeatureRefreshEngine {
     private final AtomicBoolean shuttingDown = new AtomicBoolean();
     private final Object initLock = new Object();
     private final Object readRefreshLock = new Object();
+    private final AtomicLong requestNumbers = new AtomicLong();
+    private final Object applyLock = new Object();
+    /**
+     * The request number of the held payload; guarded by {@link #applyLock}.
+     */
+    private long appliedRequestNumber;
 
     /**
      * @param endpoints               the client's endpoints
@@ -257,6 +263,7 @@ public final class FeatureRefreshEngine {
     public void fetchForRemoteEval(@Nullable RequestBodyForRemoteEval body, FeatureRefreshSource source) throws FeatureFetchException {
         long startedAtNanos = System.nanoTime();
         String json = GrowthBookJsonUtils.getInstance().gson.toJson(body != null ? body : new RequestBodyForRemoteEval());
+        long requestNumber = nextRequestNumber();
         TransportResponse response;
         try {
             response = transport.postJson(endpoints.remoteEval(), json);
@@ -268,7 +275,7 @@ public final class FeatureRefreshEngine {
         }
         if (response.code() == HttpURLConnection.HTTP_OK) {
             try {
-                handleFeaturesResponse(response, source, startedAtNanos);
+                handleFeaturesResponse(response, source, startedAtNanos, requestNumber);
             } catch (FeatureFetchException e) {
                 reportFailure(e, source, startedAtNanos);
                 throw e;
@@ -385,14 +392,11 @@ public final class FeatureRefreshEngine {
      * @throws FeatureFetchException when the response is unusable
      */
     public boolean applyResponse(String responseJson, boolean fromCache) throws FeatureFetchException {
-        PayloadParser.Payload payload = parser.parse(responseJson);
-        if (!fromCache) {
-            cache.saveQuietly(responseJson);
-        }
-        return applyPayload(payload, fromCache);
+        return applyResponse(responseJson, fromCache, nextRequestNumber(), null);
     }
 
     private void fetchOnce(RefreshMode mode, FeatureRefreshSource source, long startedAtNanos) throws FeatureFetchException {
+        long requestNumber = nextRequestNumber();
         TransportResponse response;
         try {
             response = transport.get(endpoints.features(), requestHeaders(mode));
@@ -404,7 +408,7 @@ public final class FeatureRefreshEngine {
         if (response.code() == HttpURLConnection.HTTP_OK || response.code() == HttpURLConnection.HTTP_NOT_MODIFIED) {
             sseSupportKnown = true;
         }
-        handleFeaturesResponse(response, source, startedAtNanos);
+        handleFeaturesResponse(response, source, startedAtNanos, requestNumber);
     }
 
     private Map<String, String> requestHeaders(RefreshMode mode) {
@@ -424,7 +428,7 @@ public final class FeatureRefreshEngine {
         return headers;
     }
 
-    private void handleFeaturesResponse(TransportResponse response, FeatureRefreshSource source, long startedAtNanos) throws FeatureFetchException {
+    private void handleFeaturesResponse(TransportResponse response, FeatureRefreshSource source, long startedAtNanos, long requestNumber) throws FeatureFetchException {
         if (response.code() == HttpURLConnection.HTTP_NOT_MODIFIED) {
             log.info("Features not modified (304). Using existing data.");
             refreshExpiresAt();
@@ -439,19 +443,8 @@ public final class FeatureRefreshEngine {
         if (body == null) {
             throw new RetryableFeatureFetchException(FeatureFetchException.FeatureFetchErrorCode.NO_RESPONSE_ERROR, "Feature response body was null");
         }
-        boolean featuresChanged = applyResponse(body, false);
-        rememberETag(response.header(ETAG));
+        boolean featuresChanged = applyResponse(body, false, requestNumber, response.header(ETAG));
         reportSuccess(source, featuresChanged, startedAtNanos);
-    }
-
-    /**
-     * Remembered only after the payload applied: an ETag for a payload that failed would make the
-     * server answer 304 and the new features would never load.
-     */
-    private void rememberETag(@Nullable String eTag) {
-        if (eTag != null && endpoints.supportsConditionalRequests()) {
-            eTags.put(endpoints.features(), eTag);
-        }
     }
 
     private static FeatureFetchException statusError(TransportResponse response) {
@@ -503,12 +496,13 @@ public final class FeatureRefreshEngine {
      * @return whether there are features after the attempt
      */
     private boolean loadCachedFeatures(AtomicBoolean changedOut) {
+        long requestNumber = nextRequestNumber();
         String cached = cache.load();
         if (cached == null) {
             return false;
         }
         try {
-            changedOut.set(applyResponse(cached, true));
+            changedOut.set(applyResponse(cached, true, requestNumber, null));
             return hasFeatureData.get();
         } catch (FeatureFetchException | RuntimeException e) {
             log.warn("Failed to load cached features.", e);
@@ -518,26 +512,60 @@ public final class FeatureRefreshEngine {
 
     /**
      * Publishes the payload as one atomic snapshot, so readers never pair this payload's features
-     * with another payload's saved groups.
+     * with another payload's saved groups. A payload requested before the held one is dropped:
+     * responses can arrive out of order, and an older one must not roll back newer features, their
+     * cached copy or their ETag.
+     *
+     * <p>The ETag is remembered only here, once the payload applied: an ETag for a payload that
+     * failed would make the server answer 304 and the new features would never load.
+     *
+     * <p>Callbacks run outside the lock and get the held features, which another thread may have
+     * updated since.
+     *
+     * @param requestNumber from {@link #nextRequestNumber()}, taken before the payload was requested
+     * @return whether the held features changed
      */
-    private boolean applyPayload(PayloadParser.Payload payload, boolean fromCache) {
-        FeatureSnapshot previous = snapshot.get();
-        boolean changed = !Objects.equals(previous.getFeaturesJson(), payload.features())
-                || !Objects.equals(previous.getSavedGroupsJson(), payload.savedGroups());
+    private boolean applyResponse(String responseJson, boolean fromCache, long requestNumber, @Nullable String eTag) throws FeatureFetchException {
+        PayloadParser.Payload payload = parser.parse(responseJson);
         Map<String, Feature<?>> features = TransformationUtil.transformFeatures(payload.features());
         JsonObject savedGroups = TransformationUtil.transformSavedGroups(payload.savedGroups());
-        snapshot.set(FeatureSnapshot.of(
+        FeatureSnapshot next = FeatureSnapshot.of(
                 payload.features(),
                 payload.savedGroups(),
                 features != null ? features : Collections.<String, Feature<?>>emptyMap(),
-                savedGroups != null ? savedGroups : new JsonObject()));
-        hasFeatureData.set(true);
-        refreshExpiresAt();
+                savedGroups != null ? savedGroups : new JsonObject());
+        boolean changed = false;
+        synchronized (applyLock) {
+            if (requestNumber > appliedRequestNumber) {
+                appliedRequestNumber = requestNumber;
+                changed = publish(next);
+                if (!fromCache) {
+                    cache.saveQuietly(responseJson);
+                    metrics.recordFetched();
+                }
+                if (eTag != null && endpoints.supportsConditionalRequests()) {
+                    eTags.put(endpoints.features(), eTag);
+                }
+            } else {
+                log.debug("Ignoring a features payload requested before the one already applied.");
+            }
+        }
         if (!fromCache) {
-            metrics.recordFetched();
-            callbacks.notifyRefresh(payload.features());
+            callbacks.notifyRefresh(snapshot.get().getFeaturesJson());
         }
         return changed;
+    }
+
+    private boolean publish(FeatureSnapshot next) {
+        FeatureSnapshot previous = snapshot.getAndSet(next);
+        hasFeatureData.set(true);
+        refreshExpiresAt();
+        return !Objects.equals(previous.getFeaturesJson(), next.getFeaturesJson())
+                || !Objects.equals(previous.getSavedGroupsJson(), next.getSavedGroupsJson());
+    }
+
+    private long nextRequestNumber() {
+        return requestNumbers.incrementAndGet();
     }
 
     /**
