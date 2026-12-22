@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -179,7 +180,98 @@ class ExperimentTrackerTest {
     }
 
     /**
-     * Test 6: Atomic claim under concurrent first evaluations.
+     * Test 6: markIfFirst reports only the first call per key
+     */
+    @Test
+    void testMarkIfFirstReturnsTrueOnlyForFirstCall() {
+        ExperimentTracker tracker = new ExperimentTracker();
+
+        boolean first = tracker.markIfFirst("exp-1") != null;
+        boolean second = tracker.markIfFirst("exp-1") != null;
+
+        assertTrue(first, "First markIfFirst call should report the key as new");
+        assertFalse(second, "Second markIfFirst call should report the key as already tracked");
+        assertTrue(tracker.isExperimentTracked("exp-1"));
+    }
+
+    /**
+     * Test 7: markIfFirst treats different keys independently
+     */
+    @Test
+    void testMarkIfFirstTreatsKeysIndependently() {
+        ExperimentTracker tracker = new ExperimentTracker();
+
+        boolean firstKey = tracker.markIfFirst("exp-1") != null;
+        boolean secondKey = tracker.markIfFirst("exp-2") != null;
+
+        assertTrue(firstKey);
+        assertTrue(secondKey);
+    }
+
+    /**
+     * Test 8: markIfFirst agrees with trackExperiment and clearTrackedExperiments
+     */
+    @Test
+    void testMarkIfFirstAfterTrackExperimentAndClear() {
+        ExperimentTracker tracker = new ExperimentTracker();
+        tracker.trackExperiment("exp-1");
+
+        boolean afterTrack = tracker.markIfFirst("exp-1") != null;
+        tracker.clearTrackedExperiments();
+        boolean afterClear = tracker.markIfFirst("exp-1") != null;
+
+        assertFalse(afterTrack, "A key tracked through trackExperiment should not be new");
+        assertTrue(afterClear, "A key should be new again after clearing");
+    }
+
+    /**
+     * Test 9: markIfFirst reports an evicted key as new again
+     */
+    @Test
+    void testMarkIfFirstAfterEviction() {
+        ExperimentTracker tracker = new ExperimentTracker();
+        tracker.markIfFirst("exp-0");
+        for (int i = 1; i <= 30; i++) tracker.markIfFirst("exp-" + i);
+
+        boolean evicted = tracker.markIfFirst("exp-0") != null;
+
+        assertTrue(evicted, "The least recently used key should have been evicted");
+    }
+
+    /**
+     * Test 10: markIfFirst is atomic under concurrent callers
+     * Exactly one of many threads released at once for the same key gets true.
+     */
+    @RepeatedTest(5)
+    void testMarkIfFirstConcurrentCallersSameKey() throws InterruptedException, ExecutionException {
+        ExperimentTracker tracker = new ExperimentTracker();
+        int threads = 32;
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+
+        List<Future<Boolean>> results = new ArrayList<>();
+        try {
+            for (int i = 0; i < threads; i++) {
+                results.add(executor.submit(() -> {
+                    barrier.await();
+                    return tracker.markIfFirst("exp-1") != null;
+                }));
+            }
+
+            int newKeyCount = 0;
+            for (Future<Boolean> result : results) {
+                if (result.get()) newKeyCount++;
+            }
+
+            assertEquals(1, newKeyCount, "Exactly one concurrent caller should see the key as new");
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(10, TimeUnit.SECONDS);
+        }
+    }
+
+    /**
+     * Test 11: Atomic claim under concurrent first evaluations.
      * The old check-then-mark let two threads both pass isExperimentTracked before either
      * called trackExperiment, so both dispatched the exposure — and a failure in one then
      * untracked the other's successful delivery. markIfFirst must hand a key to exactly one
@@ -212,7 +304,7 @@ class ExperimentTrackerTest {
     }
 
     /**
-     * Test 7: A failed delivery releases only its own claim, and the retry is single-use.
+     * Test 12: A failed delivery releases only its own claim, and the retry is single-use.
      * Mirrors the success/failure interleave of trackExposure: the winner claims, a loser is
      * turned away, an untrack after a failed dispatch frees the key for exactly one retry.
      */
@@ -250,7 +342,7 @@ class ExperimentTrackerTest {
     }
 
     /**
-     * Test 8: Sizing boundaries for the ExperimentTracker(int) constructor.
+     * Test 13: Sizing boundaries for the ExperimentTracker(int) constructor.
      * A dedup cache must hold at least one entry, so a non-positive bound is rejected; the
      * smallest valid bound still dedupes a hot key and never retains more than its size.
      */
