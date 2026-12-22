@@ -21,7 +21,7 @@ class GrowthBookExposureDedupTest {
     private static final int EXPERIMENTS_PER_ENTRY_POINT = 20;
 
     @Test
-    @DisplayName("Verify: repeated evaluation of many feature and inline experiments reports each exposure once")
+    @DisplayName("Repeated evaluation of many feature and inline experiments reports each exposure once")
     void reportsEachOfManyExposuresOnce() {
         // Given more experiments than the tracker's legacy 30-entry bound, across both entry points
         AtomicInteger exposures = new AtomicInteger();
@@ -40,7 +40,7 @@ class GrowthBookExposureDedupTest {
     }
 
     @Test
-    @DisplayName("Verify: an experiment reached through a feature and through run is reported once")
+    @DisplayName("An experiment reached through a feature and through run is reported once")
     void reportsExposureOnceAcrossEntryPoints() {
         // Given
         AtomicInteger exposures = new AtomicInteger();

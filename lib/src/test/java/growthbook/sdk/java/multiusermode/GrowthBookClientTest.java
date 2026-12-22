@@ -215,6 +215,23 @@ class GrowthBookClientTest {
     }
 
     @Test
+    @DisplayName("The deprecated refreshFeature runs the default refresh")
+    @SuppressWarnings("deprecation")
+    void deprecatedRefreshFeatureRunsDefaultRefresh() throws Exception {
+        // Given
+        GBFeaturesRepository repository = stubRepository();
+        serve(repository);
+        GrowthBookClient client = new GrowthBookClient(defaultOptions());
+        client.initialize();
+
+        // When
+        client.refreshFeature();
+
+        // Then
+        verify(repository).refreshFeatures(RefreshMode.DEFAULT);
+    }
+
+    @Test
     @DisplayName("A failing repository refresh does not propagate to the caller")
     void failingRepositoryRefreshDoesNotPropagate() throws Exception {
         // Given

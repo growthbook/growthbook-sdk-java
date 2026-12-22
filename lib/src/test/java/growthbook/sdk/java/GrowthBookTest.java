@@ -63,6 +63,27 @@ class GrowthBookTest {
     private static final String BANNER_OVERRIDE_PARAM =
             "gb~banner_text=Hello%2C%20everyone!%20I%20hope%20you%20are%20all%20doing%20well!";
 
+    @Test
+    @DisplayName("An instance created without a context evaluates inline experiments and knows no features")
+    void instanceWithoutContextIsUsable() {
+        // Given
+        GrowthBook subject = new GrowthBook();
+        subject.setAttributes("{\"id\":\"user-1\"}");
+        Experiment<String> experiment = Experiment.<String>builder()
+                .key("exp-1")
+                .variations(new ArrayList<>(Arrays.asList("control", "treatment")))
+                .build();
+
+        // When
+        FeatureResult<Object> feature = subject.evalFeature("missing-feature", Object.class);
+        ExperimentResult<String> result = subject.run(experiment);
+
+        // Then
+        assertEquals(FeatureResultSource.UNKNOWN_FEATURE, feature.getSource());
+        assertTrue(result.getInExperiment());
+        assertEquals("user-1", result.getHashValue());
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("featureCases")
     @DisplayName("Evaluates the shared feature spec cases")

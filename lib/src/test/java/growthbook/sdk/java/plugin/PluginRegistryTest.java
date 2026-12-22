@@ -44,6 +44,19 @@ class PluginRegistryTest {
         assertEquals(FULL_LIFECYCLE, second.events);
     }
 
+    @Test
+    @DisplayName("A plugin that overrides nothing goes through its whole lifecycle without throwing")
+    void pluginWithoutOverridesNeverThrows() {
+        // Given
+        GrowthBookPlugin plugin = new GrowthBookPlugin() { };
+
+        // When / Then
+        assertDoesNotThrow(plugin::init);
+        assertDoesNotThrow(() -> plugin.onExperimentViewed(null, null, null));
+        assertDoesNotThrow(() -> plugin.onFeatureEvaluated("flag-1", null, null));
+        assertDoesNotThrow(plugin::close);
+    }
+
     @ParameterizedTest(name = "init succeeds = {0}")
     @ValueSource(booleans = {true, false})
     @DisplayName("A plugin that throws does not stop the plugins registered after it")

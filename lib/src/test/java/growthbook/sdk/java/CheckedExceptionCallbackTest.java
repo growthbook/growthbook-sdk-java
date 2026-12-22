@@ -27,7 +27,7 @@ class CheckedExceptionCallbackTest {
     private static final String FEATURES = "{\"flag\":{\"defaultValue\":\"off\",\"rules\":[{\"key\":\"exp\",\"variations\":[\"a\",\"b\"]}]}}";
 
     @Test
-    @DisplayName("Verify: GrowthBook falls back when a tracking callback throws an undeclared checked exception")
+    @DisplayName("GrowthBook falls back when a tracking callback throws an undeclared checked exception")
     void growthBookSurvivesCheckedException() {
         // Given separate instances, since each reports the exposure to the callback only once
         GrowthBook evaluating = growthBookWithThrowingCallback();
@@ -43,7 +43,7 @@ class CheckedExceptionCallbackTest {
     }
 
     @Test
-    @DisplayName("Verify: GrowthBookClient falls back when a usage callback throws an undeclared checked exception")
+    @DisplayName("GrowthBookClient falls back when a usage callback throws an undeclared checked exception")
     void clientSurvivesCheckedException() throws Exception {
         // Given
         GrowthBookClient client = new GrowthBookClient(Options.builder()
