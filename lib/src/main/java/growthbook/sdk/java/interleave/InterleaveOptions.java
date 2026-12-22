@@ -70,6 +70,10 @@ public final class InterleaveOptions<T, C> {
      * shares between the two calls must be safe for concurrent use. When null, the calling thread
      * runs one after the other, so thread-bound state such as a transaction, a security context or
      * the MDC is there for both.
+     *
+     * <p>With sticky bucketing, don't evaluate experiments through the same {@code GrowthBook} inside
+     * {@code getList}: two evaluations at once can overwrite each other's stored assignment. Evaluate
+     * them before the call, or use {@code GrowthBookClient}.
      */
     @Nullable
     private final Executor executor;

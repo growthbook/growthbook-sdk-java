@@ -443,6 +443,9 @@ What to know before you ship:
   `getReason()` says why, e.g. `NO_EXPERIMENT` for a mistyped key or `NOT_TARGETED`.
 - **Failures.** If only the second ranker throws an exception, it is logged and the first one's list is
   served. If the first fails, `interleave` throws its exception. An `Error` is always thrown.
+- **`executor` with sticky bucketing.** Don't evaluate experiments through the same `GrowthBook` inside
+  `getList`: two evaluations at once can overwrite each other's stored assignment. Evaluate them before
+  the call, or use `GrowthBookClient`.
 - **Don't re-sort or filter** `getResult()`: the analysis relies on the order.
 - **Slow rankers.** `getInterleaveRankers(RankerConfig.class)` returns every experiment's rankers, so a
   background job can pre-compute their rankings.

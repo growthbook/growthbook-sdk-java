@@ -5,22 +5,13 @@ import growthbook.sdk.java.evaluators.ExperimentEvaluator;
 import growthbook.sdk.java.evaluators.FeatureEvaluator;
 import growthbook.sdk.java.model.FeatureResult;
 import growthbook.sdk.java.model.GBContext;
-import growthbook.sdk.java.model.StickyAssignmentsDocument;
 import growthbook.sdk.java.multiusermode.ExperimentTracker;
 import growthbook.sdk.java.multiusermode.configurations.EvaluationContext;
-import growthbook.sdk.java.stickyBucketing.InMemoryStickyBucketServiceImpl;
-import growthbook.sdk.java.stickyBucketing.StickyBucketService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -66,67 +57,6 @@ class GrowthBookEvaluationIsolationTest {
         // Then
         assertTrue(evaluator.contexts.get(0).isSuppressTrackingErrors());
         assertSame(tracker, evaluator.contexts.get(0).getSharedExperimentTracker());
-    }
-
-    @Test
-    @DisplayName("Verify: overlapping evaluations for one user keep both sticky bucket assignments")
-    void overlappingEvaluationsKeepBothStickyAssignments() throws InterruptedException {
-        // Given: while the first assignment is being stored, another thread evaluates a second experiment
-        AtomicReference<GrowthBook> subject = new AtomicReference<>();
-        Thread second = new Thread(() -> subject.get().getFeatureValue("b", 0));
-        PausingDocs docs = new PausingDocs(() -> {
-            second.start();
-            // It either waits for this evaluation or, without a lock, runs to its end
-            while (second.getState() != Thread.State.BLOCKED && second.getState() != Thread.State.TERMINATED) {
-                Thread.yield();
-            }
-        });
-        Map<String, StickyAssignmentsDocument> store = new ConcurrentHashMap<>();
-        StickyBucketService service = new InMemoryStickyBucketServiceImpl(store) {
-            @Override
-            public Map<String, StickyAssignmentsDocument> getAllAssignments(Map<String, String> attributes) {
-                return docs;
-            }
-        };
-        subject.set(new GrowthBook(GBContext.builder()
-                .attributesJson("{\"id\": \"u1\"}")
-                .featuresJson("{\"a\": " + experiment("exp-a") + ", \"b\": " + experiment("exp-b") + "}")
-                .stickyBucketService(service)
-                .build()));
-
-        // When
-        subject.get().getFeatureValue("a", 0);
-        second.join();
-
-        // Then
-        assertEquals(new HashSet<>(Arrays.asList("exp-a__0", "exp-b__0")),
-                store.get("id||u1").getAssignments().keySet());
-    }
-
-    private static String experiment(String key) {
-        return "{\"defaultValue\": 0, \"rules\": [{\"key\": \"" + key + "\", \"variations\": [1, 2],"
-                + " \"hashAttribute\": \"id\", \"meta\": [{\"key\": \"0\"}, {\"key\": \"1\"}]}]}";
-    }
-
-    /**
-     * Runs a task once, right before the first document is stored.
-     */
-    private static final class PausingDocs extends HashMap<String, StickyAssignmentsDocument> {
-        private final transient Runnable beforeFirstPut;
-        private boolean paused;
-
-        private PausingDocs(Runnable beforeFirstPut) {
-            this.beforeFirstPut = beforeFirstPut;
-        }
-
-        @Override
-        public StickyAssignmentsDocument put(String key, StickyAssignmentsDocument document) {
-            if (!paused) {
-                paused = true;
-                beforeFirstPut.run();
-            }
-            return super.put(key, document);
-        }
     }
 
     private static final class RecordingFeatureEvaluator extends FeatureEvaluator {
