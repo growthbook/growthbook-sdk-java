@@ -17,6 +17,9 @@ import java.util.Map;
  * saved group references and literal values. Operators on a value are parsed by {@link Operators}.
  * Parsing never fails: a malformed part becomes a node that throws
  * {@link MalformedConditionException} when evaluation reaches it.
+ *
+ * <p>Entries, list elements and operators are {@link Deferred}: each is parsed when evaluation first
+ * reaches it. The condition JSON must not be modified while the parsed condition is in use.
  */
 public final class CondParser {
 
@@ -37,7 +40,9 @@ public final class CondParser {
     public static Cond parse(JsonObject condition) {
         List<Cond> entries = new ArrayList<>(condition.size());
         for (Map.Entry<String, JsonElement> entry : condition.entrySet()) {
-            entries.add(parseEntry(entry.getKey(), entry.getValue()));
+            String key = entry.getKey();
+            JsonElement value = entry.getValue();
+            entries.add(Deferred.cond(() -> parseEntry(key, value)));
         }
         return Described.cond(allOf(entries), condition);
     }
@@ -49,7 +54,7 @@ public final class CondParser {
      * @return the parsed entry
      */
     public static Cond parseEntry(String key, JsonElement value) {
-        return Described.cond(parseUndescribedEntry(key, value), Described.entry(key, value));
+        return Described.entryCond(parseUndescribedEntry(key, value), key, value);
     }
 
     private static Cond parseUndescribedEntry(String key, JsonElement value) {
@@ -111,7 +116,9 @@ public final class CondParser {
             return conditions;
         }
         for (JsonElement element : value.getAsJsonArray()) {
-            conditions.add(element.isJsonObject() ? parse(element.getAsJsonObject()) : invalid(key + " needs condition objects"));
+            conditions.add(element.isJsonObject()
+                    ? Deferred.cond(() -> parse(element.getAsJsonObject()))
+                    : invalid(key + " needs condition objects"));
         }
         return conditions;
     }
@@ -174,7 +181,9 @@ public final class CondParser {
         }
         List<ValueTest> operators = new ArrayList<>();
         for (Map.Entry<String, JsonElement> entry : conditionValue.getAsJsonObject().entrySet()) {
-            operators.add(Operators.parse(entry.getKey(), entry.getValue()));
+            String operator = entry.getKey();
+            JsonElement operand = entry.getValue();
+            operators.add(Deferred.value(() -> Operators.parse(operator, operand)));
         }
         return Described.value((actual, scope) -> {
             Boolean result = true;

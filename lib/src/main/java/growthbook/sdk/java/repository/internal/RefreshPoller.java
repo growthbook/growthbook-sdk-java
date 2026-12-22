@@ -2,13 +2,15 @@ package growthbook.sdk.java.repository.internal;
 
 import lombok.extern.slf4j.Slf4j;
 
+import javax.annotation.Nullable;
 import java.time.Clock;
+import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * Refreshes features in the background at a fixed delay, on a daemon thread so it never keeps
@@ -34,7 +36,11 @@ public final class RefreshPoller {
     private final Poll poll;
     private final Clock clock;
     private final AtomicBoolean polling = new AtomicBoolean();
-    private final AtomicReference<ScheduledExecutorService> scheduler = new AtomicReference<>();
+    @Nullable
+    private ScheduledExecutorService scheduler;
+    private boolean stopped;
+    private volatile Supplier<ScheduledExecutorService> schedulerFactory =
+            () -> Executors.newSingleThreadScheduledExecutor(POLL_THREADS);
 
     public RefreshPoller(Poll poll, Clock clock) {
         this.poll = poll;
@@ -42,21 +48,32 @@ public final class RefreshPoller {
     }
 
     /**
-     * Starts polling once; later calls are ignored.
+     * Overrides the scheduler polling runs on; takes effect when called before {@link #start}.
      */
-    public void start(long delaySeconds) {
-        ScheduledExecutorService created = Executors.newSingleThreadScheduledExecutor(POLL_THREADS);
-        if (!scheduler.compareAndSet(null, created)) {
-            created.shutdown();
-            return;
-        }
-        created.scheduleWithFixedDelay(this::pollOnce, delaySeconds, delaySeconds, TimeUnit.SECONDS);
+    void setSchedulerFactory(Supplier<ScheduledExecutorService> schedulerFactory) {
+        this.schedulerFactory = Objects.requireNonNull(schedulerFactory, "schedulerFactory");
     }
 
-    public void stop() {
-        ScheduledExecutorService current = scheduler.getAndSet(null);
-        if (current != null) {
-            current.shutdown();
+    /**
+     * Starts polling once; later calls, and any call after {@link #stop()}, are ignored.
+     */
+    public synchronized void start(long delaySeconds) {
+        if (stopped || scheduler != null) {
+            return;
+        }
+        scheduler = schedulerFactory.get();
+        scheduler.scheduleWithFixedDelay(this::pollOnce, delaySeconds, delaySeconds, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Stops polling for good, also when it has not started yet: a repository can be shut down
+     * while it is still initializing.
+     */
+    public synchronized void stop() {
+        stopped = true;
+        if (scheduler != null) {
+            scheduler.shutdown();
+            scheduler = null;
             log.info("Polling scheduler shut down");
         }
     }

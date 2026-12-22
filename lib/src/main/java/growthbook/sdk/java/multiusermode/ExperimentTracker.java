@@ -54,17 +54,6 @@ public class ExperimentTracker {
     }
 
     /**
-     * Marks an experiment as tracked in one atomic step.
-     *
-     * @param experimentId the tracking key
-     * @return {@code true} if the key was not tracked before this call, so exactly one of several
-     * concurrent callers with the same key gets {@code true}
-     */
-    public synchronized boolean markTracked(String experimentId) {
-        return markIfFirst(experimentId) != null;
-    }
-
-    /**
      * Atomically claims an exposure for delivery: marks it tracked and reports
      * whether this caller was the first to do so. Concurrent first evaluations of
      * the same key on a shared tracker see exactly one claim, so the exposure is

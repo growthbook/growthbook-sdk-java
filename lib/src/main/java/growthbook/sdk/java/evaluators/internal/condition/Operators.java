@@ -48,7 +48,7 @@ final class Operators {
      * unknown operator is unknown. Each known operator has a factory in {@link #FACTORIES}.
      */
     static ValueTest parse(String operatorString, JsonElement expected) {
-        return Described.value(parseUndescribed(operatorString, expected), Described.entry(operatorString, expected));
+        return Described.entryValue(parseUndescribed(operatorString, expected), operatorString, expected);
     }
 
     private static ValueTest parseUndescribed(String operatorString, JsonElement expected) {

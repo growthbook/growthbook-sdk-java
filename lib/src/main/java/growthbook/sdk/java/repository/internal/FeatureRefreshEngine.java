@@ -35,10 +35,12 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 /**
  * The refresh core both feature repositories share: fetching with retries, conditional requests
@@ -69,6 +71,11 @@ public final class FeatureRefreshEngine {
 
     private static final String SSE_ENABLED = "enabled";
     private static final String ETAG = "ETag";
+    /**
+     * Below every {@link #nextRequestNumber()}: a cached payload never replaces one from the
+     * server, nor keeps a fetch already in flight from replacing it.
+     */
+    private static final long CACHED_PAYLOAD = 0;
 
     private final FeatureEndpoints endpoints;
     private final FeatureTransport transport;
@@ -95,9 +102,18 @@ public final class FeatureRefreshEngine {
     private final AtomicLong expiresAt = new AtomicLong();
     private final AtomicBoolean initialized = new AtomicBoolean();
     private final AtomicBoolean sseAllowed = new AtomicBoolean();
+    private final AtomicBoolean ssePending = new AtomicBoolean();
+    private volatile boolean sseSupportKnown;
+    private volatile boolean sseRetryOnFailure;
     private final AtomicBoolean shuttingDown = new AtomicBoolean();
     private final Object initLock = new Object();
     private final Object readRefreshLock = new Object();
+    private final AtomicLong requestNumbers = new AtomicLong();
+    private final Object applyLock = new Object();
+    /**
+     * The request number of the held payload; guarded by {@link #applyLock}.
+     */
+    private long appliedRequestNumber;
 
     /**
      * @param endpoints               the client's endpoints
@@ -142,6 +158,13 @@ public final class FeatureRefreshEngine {
         this.poller = new RefreshPoller(() -> refresh(RefreshMode.DEFAULT, FeatureRefreshSource.POLLING), this.clock);
         this.sse = new SseSession(transport, endpoints.events(), retryPolicy, new SseHandler());
         refreshExpiresAt();
+    }
+
+    /**
+     * Overrides the scheduler polling runs on; takes effect when called before {@link #initialize}.
+     */
+    public void setPollSchedulerFactory(Supplier<ScheduledExecutorService> pollSchedulerFactory) {
+        poller.setSchedulerFactory(pollSchedulerFactory);
     }
 
     /**
@@ -200,7 +223,9 @@ public final class FeatureRefreshEngine {
         Optional<FeatureFetchException> failure = retryExecutor.execute(() -> fetchOnce(mode, source, startedAtNanos));
         if (failure.isPresent()) {
             handleFetchFailure(failure.get(), source, startedAtNanos);
+            return;
         }
+        openPendingSse();
     }
 
     /**
@@ -213,10 +238,12 @@ public final class FeatureRefreshEngine {
     /**
      * For {@link SwrRefresh#ON_READ}: refreshes on the calling thread when the TTL has expired.
      * Concurrent readers wait for that one refresh; a failure is logged and the held features
-     * stay.
+     * stay. A read from a callback of that refresh returns the held features without refreshing
+     * again.
      */
     public void refreshIfExpiredOnRead() {
-        if (swrRefresh != SwrRefresh.ON_READ || strategy != FeatureRefreshStrategy.STALE_WHILE_REVALIDATE || !isExpired()) {
+        if (swrRefresh != SwrRefresh.ON_READ || strategy != FeatureRefreshStrategy.STALE_WHILE_REVALIDATE || !isExpired()
+                || Thread.holdsLock(readRefreshLock)) {
             return;
         }
         synchronized (readRefreshLock) {
@@ -235,12 +262,13 @@ public final class FeatureRefreshEngine {
     /**
      * Posts the remote evaluation request and applies the response as the features payload.
      *
-     * @throws FeatureFetchException when there is no response; an error status is reported to
-     *                               callbacks and listeners instead
+     * @throws FeatureFetchException when there is no response or its payload is unusable; an error
+     *                               status is only reported to callbacks and listeners
      */
     public void fetchForRemoteEval(@Nullable RequestBodyForRemoteEval body, FeatureRefreshSource source) throws FeatureFetchException {
         long startedAtNanos = System.nanoTime();
         String json = GrowthBookJsonUtils.getInstance().gson.toJson(body != null ? body : new RequestBodyForRemoteEval());
+        long requestNumber = nextRequestNumber();
         TransportResponse response;
         try {
             response = transport.postJson(endpoints.remoteEval(), json);
@@ -251,7 +279,12 @@ public final class FeatureRefreshEngine {
             throw failure;
         }
         if (response.code() == HttpURLConnection.HTTP_OK) {
-            handleFeaturesResponse(response, source, startedAtNanos);
+            try {
+                handleFeaturesResponse(response, source, startedAtNanos, requestNumber);
+            } catch (FeatureFetchException e) {
+                reportFailure(e, source, startedAtNanos);
+                throw e;
+            }
         } else {
             reportFailure(new Throwable("Response is not success, response code is:" + response.code() + ". And message is: " + response.message()), source, startedAtNanos);
         }
@@ -364,14 +397,11 @@ public final class FeatureRefreshEngine {
      * @throws FeatureFetchException when the response is unusable
      */
     public boolean applyResponse(String responseJson, boolean fromCache) throws FeatureFetchException {
-        PayloadParser.Payload payload = parser.parse(responseJson);
-        if (!fromCache) {
-            cache.saveQuietly(responseJson);
-        }
-        return applyPayload(payload, fromCache);
+        return applyResponse(responseJson, fromCache, fromCache ? CACHED_PAYLOAD : nextRequestNumber(), null);
     }
 
     private void fetchOnce(RefreshMode mode, FeatureRefreshSource source, long startedAtNanos) throws FeatureFetchException {
+        long requestNumber = nextRequestNumber();
         TransportResponse response;
         try {
             response = transport.get(endpoints.features(), requestHeaders(mode));
@@ -380,7 +410,10 @@ public final class FeatureRefreshEngine {
             throw new RetryableFeatureFetchException(FeatureFetchException.FeatureFetchErrorCode.NO_RESPONSE_ERROR, e.getMessage(), e);
         }
         sseAllowed.set(SSE_ENABLED.equals(response.header(HttpHeaders.X_SSE_SUPPORT.getHeader())));
-        handleFeaturesResponse(response, source, startedAtNanos);
+        if (response.code() == HttpURLConnection.HTTP_OK || response.code() == HttpURLConnection.HTTP_NOT_MODIFIED) {
+            sseSupportKnown = true;
+        }
+        handleFeaturesResponse(response, source, startedAtNanos, requestNumber);
     }
 
     private Map<String, String> requestHeaders(RefreshMode mode) {
@@ -400,7 +433,7 @@ public final class FeatureRefreshEngine {
         return headers;
     }
 
-    private void handleFeaturesResponse(TransportResponse response, FeatureRefreshSource source, long startedAtNanos) throws FeatureFetchException {
+    private void handleFeaturesResponse(TransportResponse response, FeatureRefreshSource source, long startedAtNanos, long requestNumber) throws FeatureFetchException {
         if (response.code() == HttpURLConnection.HTTP_NOT_MODIFIED) {
             log.info("Features not modified (304). Using existing data.");
             refreshExpiresAt();
@@ -415,19 +448,8 @@ public final class FeatureRefreshEngine {
         if (body == null) {
             throw new RetryableFeatureFetchException(FeatureFetchException.FeatureFetchErrorCode.NO_RESPONSE_ERROR, "Feature response body was null");
         }
-        boolean featuresChanged = applyResponse(body, false);
-        rememberETag(response.header(ETAG));
+        boolean featuresChanged = applyResponse(body, false, requestNumber, response.header(ETAG));
         reportSuccess(source, featuresChanged, startedAtNanos);
-    }
-
-    /**
-     * Remembered only after the payload applied: an ETag for a payload that failed would make the
-     * server answer 304 and the new features would never load.
-     */
-    private void rememberETag(@Nullable String eTag) {
-        if (eTag != null && endpoints.supportsConditionalRequests()) {
-            eTags.put(endpoints.features(), eTag);
-        }
     }
 
     private static FeatureFetchException statusError(TransportResponse response) {
@@ -484,7 +506,7 @@ public final class FeatureRefreshEngine {
             return false;
         }
         try {
-            changedOut.set(applyResponse(cached, true));
+            changedOut.set(applyResponse(cached, true, CACHED_PAYLOAD, null));
             return hasFeatureData.get();
         } catch (FeatureFetchException | RuntimeException e) {
             log.warn("Failed to load cached features.", e);
@@ -494,42 +516,99 @@ public final class FeatureRefreshEngine {
 
     /**
      * Publishes the payload as one atomic snapshot, so readers never pair this payload's features
-     * with another payload's saved groups.
+     * with another payload's saved groups. A payload requested before the held one is dropped:
+     * responses can arrive out of order, and an older one must not roll back newer features, their
+     * cached copy or their ETag.
+     *
+     * <p>The ETag is remembered only here, once the payload applied: an ETag for a payload that
+     * failed would make the server answer 304 and the new features would never load.
+     *
+     * <p>Callbacks run outside the lock and get the held features, which another thread may have
+     * updated since.
+     *
+     * @param requestNumber from {@link #nextRequestNumber()}, taken before the payload was requested,
+     *                      or {@link #CACHED_PAYLOAD}
+     * @return whether the held features changed
      */
-    private boolean applyPayload(PayloadParser.Payload payload, boolean fromCache) {
-        FeatureSnapshot previous = snapshot.get();
-        boolean changed = !Objects.equals(previous.getFeaturesJson(), payload.features())
-                || !Objects.equals(previous.getSavedGroupsJson(), payload.savedGroups());
+    private boolean applyResponse(String responseJson, boolean fromCache, long requestNumber, @Nullable String eTag) throws FeatureFetchException {
+        PayloadParser.Payload payload = parser.parse(responseJson);
         Map<String, Feature<?>> features = TransformationUtil.transformFeatures(payload.features());
         JsonObject savedGroups = TransformationUtil.transformSavedGroups(payload.savedGroups());
-        snapshot.set(FeatureSnapshot.of(
+        FeatureSnapshot next = FeatureSnapshot.of(
                 payload.features(),
                 payload.savedGroups(),
                 features != null ? features : Collections.<String, Feature<?>>emptyMap(),
-                savedGroups != null ? savedGroups : new JsonObject()));
-        hasFeatureData.set(true);
-        if (!fromCache) {
-            metrics.recordFetched();
-            callbacks.notifyRefresh(payload.features());
+                savedGroups != null ? savedGroups : new JsonObject());
+        boolean changed = false;
+        synchronized (applyLock) {
+            if (requestNumber >= appliedRequestNumber) {
+                appliedRequestNumber = requestNumber;
+                changed = publish(next);
+                if (!fromCache) {
+                    cache.saveQuietly(responseJson);
+                    metrics.recordFetched();
+                }
+                if (eTag != null && endpoints.supportsConditionalRequests()) {
+                    eTags.put(endpoints.features(), eTag);
+                }
+            } else {
+                log.debug("Ignoring a features payload requested before the one already applied.");
+            }
         }
-        refreshExpiresAt();
+        if (!fromCache) {
+            callbacks.notifyRefresh(snapshot.get().getFeaturesJson());
+        }
         return changed;
+    }
+
+    private boolean publish(FeatureSnapshot next) {
+        FeatureSnapshot previous = snapshot.getAndSet(next);
+        hasFeatureData.set(true);
+        refreshExpiresAt();
+        return !Objects.equals(previous.getFeaturesJson(), next.getFeaturesJson())
+                || !Objects.equals(previous.getSavedGroupsJson(), next.getSavedGroupsJson());
+    }
+
+    private long nextRequestNumber() {
+        return requestNumbers.incrementAndGet();
     }
 
     /**
      * Without {@code X-Sse-Support: enabled} on the features response the server doesn't stream,
-     * so the repository falls back to stale-while-revalidate refreshing instead.
+     * so the repository falls back to stale-while-revalidate refreshing instead. When the server
+     * gave no usable answer (features came from the cache) that fallback is temporary: the first
+     * refresh that succeeds decides, see {@link #openPendingSse()}.
      */
     private void startSse(boolean retryOnFailure) {
         if (sseAllowed.get()) {
             sse.start(retryOnFailure);
             return;
         }
-        log.info("Falling back to stale-while-revalidate refresh strategy. 'X-Sse-Support: enabled' not present on resource returned at {}", endpoints.features());
         strategy = FeatureRefreshStrategy.STALE_WHILE_REVALIDATE;
+        if (sseSupportKnown) {
+            log.info("Falling back to stale-while-revalidate refresh strategy. 'X-Sse-Support: enabled' not present on resource returned at {}", endpoints.features());
+        } else {
+            log.info("Using the stale-while-revalidate refresh strategy until {} answers whether it supports SSE.", endpoints.features());
+            sseRetryOnFailure = retryOnFailure;
+            ssePending.set(true);
+        }
         if (swrRefresh == SwrRefresh.POLLING) {
             poller.start(swrTtlSeconds.getAsInt());
         }
+    }
+
+    /**
+     * After a successful fetch: switches a temporary fallback back to server-sent events when the
+     * server turned out to support them, and makes the fallback permanent otherwise.
+     */
+    private void openPendingSse() {
+        if (!ssePending.compareAndSet(true, false) || !sseAllowed.get()) {
+            return;
+        }
+        log.info("The server supports SSE. Switching from stale-while-revalidate to server-sent events.");
+        strategy = FeatureRefreshStrategy.SERVER_SENT_EVENTS;
+        poller.stop();
+        sse.start(sseRetryOnFailure);
     }
 
     private void reportSuccess(FeatureRefreshSource source, boolean featuresChanged, long startedAtNanos) {
