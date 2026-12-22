@@ -29,6 +29,8 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,6 +38,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 class FeatureRefreshEngineLifecycleTest {
 
@@ -138,6 +144,95 @@ class FeatureRefreshEngineLifecycleTest {
     }
 
     @Test
+    @DisplayName("Opens the events stream on the first successful refresh after the initial SSE fetch failed")
+    void opensEventsOnceServerAnswersAfterFailedInitialFetch() throws Exception {
+        // Given
+        cacheManager.store.put(ENDPOINTS.cacheKey(), BODY);
+        ScheduledExecutorService pollScheduler = mock(ScheduledExecutorService.class);
+        FeatureRefreshEngine engine = wire(builder()
+                .strategy(FeatureRefreshStrategy.SERVER_SENT_EVENTS)
+                .swrRefresh(FeatureRefreshEngine.SwrRefresh.POLLING)
+                .build());
+        engine.setPollSchedulerFactory(() -> pollScheduler);
+        transport.fail(new IOException("connection refused"));
+        engine.initialize(false);
+        assertEquals(FeatureRefreshStrategy.STALE_WHILE_REVALIDATE, engine.strategy());
+        assertTrue(transport.eventUrls.isEmpty());
+        verify(pollScheduler).scheduleWithFixedDelay(any(), anyLong(), anyLong(), any());
+        transport.respond(ok(BODY, sseEnabled()));
+
+        // When
+        engine.refresh(RefreshMode.DEFAULT, FeatureRefreshSource.POLLING);
+        engine.refresh(RefreshMode.DEFAULT, FeatureRefreshSource.MANUAL);
+
+        // Then
+        assertEquals(FeatureRefreshStrategy.SERVER_SENT_EVENTS, engine.strategy());
+        assertEquals(Collections.singletonList(ENDPOINTS.events()), transport.eventUrls);
+        verify(pollScheduler).shutdown();
+        engine.shutdown();
+    }
+
+    @Test
+    @DisplayName("Opens the events stream after the initial SSE fetch got an error status")
+    void opensEventsAfterInitialErrorStatus() throws Exception {
+        // Given
+        cacheManager.store.put(ENDPOINTS.cacheKey(), BODY);
+        FeatureRefreshEngine engine = engine(FeatureRefreshStrategy.SERVER_SENT_EVENTS);
+        transport.respond(TransportResponse.of(503, "Service Unavailable", "", Collections.<String, String>emptyMap()));
+        engine.initialize(false);
+        transport.respond(ok(BODY, sseEnabled()));
+
+        // When
+        engine.refresh(RefreshMode.DEFAULT, FeatureRefreshSource.MANUAL);
+
+        // Then
+        assertEquals(Collections.singletonList(ENDPOINTS.events()), transport.eventUrls);
+        engine.shutdown();
+    }
+
+    @Test
+    @DisplayName("Stays on stale-while-revalidate when the server answers without SSE support after a failed initial fetch")
+    void staysOnFallbackWhenServerAnswersWithoutSseSupport() throws Exception {
+        // Given
+        cacheManager.store.put(ENDPOINTS.cacheKey(), BODY);
+        FeatureRefreshEngine engine = engine(FeatureRefreshStrategy.SERVER_SENT_EVENTS);
+        transport.fail(new IOException("connection refused"));
+        engine.initialize(false);
+        transport.respond(ok(BODY, Collections.<String, String>emptyMap()));
+
+        // When
+        engine.refresh(RefreshMode.DEFAULT, FeatureRefreshSource.MANUAL);
+
+        // Then
+        assertEquals(FeatureRefreshStrategy.STALE_WHILE_REVALIDATE, engine.strategy());
+        assertTrue(transport.eventUrls.isEmpty());
+        engine.shutdown();
+    }
+
+    @Test
+    @DisplayName("Does not start polling when shut down while initializing")
+    void doesNotStartPollingWhenShutDownWhileInitializing() throws Exception {
+        // Given
+        AtomicInteger schedulersCreated = new AtomicInteger();
+        FeatureRefreshEngine engine = wire(builder()
+                .strategy(FeatureRefreshStrategy.STALE_WHILE_REVALIDATE)
+                .swrRefresh(FeatureRefreshEngine.SwrRefresh.POLLING)
+                .build());
+        engine.setPollSchedulerFactory(() -> {
+            schedulersCreated.incrementAndGet();
+            return mock(ScheduledExecutorService.class);
+        });
+        transport.respond(ok(BODY, Collections.<String, String>emptyMap()));
+        transport.beforeResponse = engine::shutdown;
+
+        // When
+        engine.initialize(false);
+
+        // Then
+        assertEquals(0, schedulersCreated.get());
+    }
+
+    @Test
     @DisplayName("Keeps the SSE strategy and opens the events stream when the server supports SSE")
     void keepsSseStrategyAndOpensEventsWhenServerSupportsSse() throws Exception {
         // Given
@@ -213,6 +308,26 @@ class FeatureRefreshEngineLifecycleTest {
         assertEquals(FeatureRefreshSource.REMOTE_EVALUATION, event.getSource());
         assertEquals(1, engine.metrics().failureCount());
         assertFalse(engine.hasFeatureData());
+    }
+
+    @Test
+    @DisplayName("Reports and throws when a remote evaluation payload is unusable")
+    void reportsAndThrowsOnUnusableRemoteEvalPayload() {
+        // Given
+        FeatureRefreshEngine engine = engine(FeatureRefreshStrategy.REMOTE_EVAL_STRATEGY);
+        transport.respond(ok("[]", Collections.<String, String>emptyMap()));
+
+        // When
+        FeatureFetchException error = assertThrows(FeatureFetchException.class,
+                () -> engine.fetchForRemoteEval(null, FeatureRefreshSource.REMOTE_EVALUATION));
+
+        // Then
+        assertEquals(FeatureFetchException.FeatureFetchErrorCode.CONFIGURATION_ERROR, error.getErrorCode());
+        assertEquals(Collections.<Throwable>singletonList(error), callback.errors);
+        assertEquals(1, listener.events.size());
+        assertFalse(listener.events.get(0).isSuccessful());
+        assertEquals(1, engine.metrics().failureCount());
+        assertSame(error, engine.metrics().lastError());
     }
 
     @Test
@@ -432,6 +547,7 @@ class FeatureRefreshEngineLifecycleTest {
         private SseListener sseListener;
         private int cancelCount;
         private boolean eventsClosed;
+        private Runnable beforeResponse = () -> { };
 
         void respond(TransportResponse response) {
             script.add(response);
@@ -467,6 +583,7 @@ class FeatureRefreshEngineLifecycleTest {
         }
 
         private TransportResponse next() throws IOException {
+            beforeResponse.run();
             if (!script.isEmpty()) {
                 current = script.poll();
             }

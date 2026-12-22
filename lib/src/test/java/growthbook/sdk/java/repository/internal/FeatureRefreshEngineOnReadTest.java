@@ -1,5 +1,6 @@
 package growthbook.sdk.java.repository.internal;
 
+import growthbook.sdk.java.callback.FeatureRefreshCallback;
 import growthbook.sdk.java.exception.FeatureFetchException;
 import growthbook.sdk.java.listener.FeatureRefreshListener;
 import growthbook.sdk.java.model.FeatureRefreshEvent;
@@ -146,6 +147,40 @@ class FeatureRefreshEngineOnReadTest {
         assertTrue(transport.requestUrls.isEmpty());
     }
 
+    @Test
+    @DisplayName("Fetches once when a refresh callback reads features")
+    void fetchesOnceWhenRefreshCallbackReads() {
+        // Given
+        FeatureRefreshEngine engine = engine();
+        engine.addCallback(new ReadingCallback(engine));
+        transport.respond(ok(BODY, null));
+        clock.advance(Duration.ofSeconds(TTL_SECONDS));
+
+        // When
+        engine.refreshIfExpiredOnRead();
+
+        // Then
+        assertEquals(1, transport.requestUrls.size());
+    }
+
+    @Test
+    @DisplayName("Makes one round of attempts when an error callback reads features")
+    void makesOneRoundOfAttemptsWhenErrorCallbackReads() {
+        // Given
+        FeatureRefreshEngine engine = wire(builder()
+                .retryPolicy(new FeatureFetchRetryPolicy(1, Duration.ZERO, Duration.ZERO))
+                .build());
+        engine.addCallback(new ReadingCallback(engine));
+        transport.fail(new IOException("connection refused"));
+        clock.advance(Duration.ofSeconds(TTL_SECONDS));
+
+        // When
+        engine.refreshIfExpiredOnRead();
+
+        // Then
+        assertEquals(1, transport.requestUrls.size());
+    }
+
     private FeatureRefreshEngine engine() {
         return wire(builder().build());
     }
@@ -262,6 +297,36 @@ class FeatureRefreshEngineOnReadTest {
         @Override
         public Instant instant() {
             return now;
+        }
+    }
+
+    /**
+     * Reads features whenever it is called, a bounded number of times so a regression fails the
+     * test instead of overflowing the stack.
+     */
+    private static final class ReadingCallback implements FeatureRefreshCallback {
+        private static final int MAX_READS = 10;
+        private final FeatureRefreshEngine engine;
+        private int reads;
+
+        ReadingCallback(FeatureRefreshEngine engine) {
+            this.engine = engine;
+        }
+
+        @Override
+        public void onRefresh(String featuresJson) {
+            read();
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            read();
+        }
+
+        private void read() {
+            if (reads++ < MAX_READS) {
+                engine.refreshIfExpiredOnRead();
+            }
         }
     }
 
