@@ -22,6 +22,8 @@ import okhttp3.OkHttpClient;
 import javax.annotation.Nullable;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.Supplier;
 
 /**
  * This class can be created with its `builder()` or constructor.
@@ -251,6 +253,14 @@ public class GBFeaturesRepository implements IGBFeaturesRepository {
                 .swrRefresh(FeatureRefreshEngine.SwrRefresh.POLLING)
                 .remoteEvalBody(this.requestBodyForRemoteEval)
                 .build();
+    }
+
+    /**
+     * Overrides the scheduler behind {@link FeatureRefreshStrategy#STALE_WHILE_REVALIDATE} polling,
+     * so tests can advance it by hand. Takes effect when called before {@link #initialize()}.
+     */
+    void setPollSchedulerFactory(Supplier<ScheduledExecutorService> pollSchedulerFactory) {
+        engine.setPollSchedulerFactory(pollSchedulerFactory);
     }
 
     /**

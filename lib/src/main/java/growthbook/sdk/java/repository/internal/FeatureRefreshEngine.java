@@ -35,10 +35,12 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 /**
  * The refresh core both feature repositories share: fetching with retries, conditional requests
@@ -142,6 +144,13 @@ public final class FeatureRefreshEngine {
         this.poller = new RefreshPoller(() -> refresh(RefreshMode.DEFAULT, FeatureRefreshSource.POLLING), this.clock);
         this.sse = new SseSession(transport, endpoints.events(), retryPolicy, new SseHandler());
         refreshExpiresAt();
+    }
+
+    /**
+     * Overrides the scheduler polling runs on; takes effect when called before {@link #initialize}.
+     */
+    public void setPollSchedulerFactory(Supplier<ScheduledExecutorService> pollSchedulerFactory) {
+        poller.setSchedulerFactory(pollSchedulerFactory);
     }
 
     /**

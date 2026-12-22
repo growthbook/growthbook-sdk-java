@@ -3,12 +3,14 @@ package growthbook.sdk.java.repository.internal;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Clock;
+import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * Refreshes features in the background at a fixed delay, on a daemon thread so it never keeps
@@ -35,6 +37,8 @@ public final class RefreshPoller {
     private final Clock clock;
     private final AtomicBoolean polling = new AtomicBoolean();
     private final AtomicReference<ScheduledExecutorService> scheduler = new AtomicReference<>();
+    private volatile Supplier<ScheduledExecutorService> schedulerFactory =
+            () -> Executors.newSingleThreadScheduledExecutor(POLL_THREADS);
 
     public RefreshPoller(Poll poll, Clock clock) {
         this.poll = poll;
@@ -42,10 +46,17 @@ public final class RefreshPoller {
     }
 
     /**
+     * Overrides the scheduler polling runs on; takes effect when called before {@link #start}.
+     */
+    void setSchedulerFactory(Supplier<ScheduledExecutorService> schedulerFactory) {
+        this.schedulerFactory = Objects.requireNonNull(schedulerFactory, "schedulerFactory");
+    }
+
+    /**
      * Starts polling once; later calls are ignored.
      */
     public void start(long delaySeconds) {
-        ScheduledExecutorService created = Executors.newSingleThreadScheduledExecutor(POLL_THREADS);
+        ScheduledExecutorService created = schedulerFactory.get();
         if (!scheduler.compareAndSet(null, created)) {
             created.shutdown();
             return;

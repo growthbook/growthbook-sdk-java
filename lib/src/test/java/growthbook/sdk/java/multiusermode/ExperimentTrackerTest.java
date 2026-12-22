@@ -180,70 +180,70 @@ class ExperimentTrackerTest {
     }
 
     /**
-     * Test 6: markTracked reports only the first call per key
+     * Test 6: markIfFirst reports only the first call per key
      */
     @Test
-    void testMarkTrackedReturnsTrueOnlyForFirstCall() {
+    void testMarkIfFirstReturnsTrueOnlyForFirstCall() {
         ExperimentTracker tracker = new ExperimentTracker();
 
-        boolean first = tracker.markTracked("exp-1");
-        boolean second = tracker.markTracked("exp-1");
+        boolean first = tracker.markIfFirst("exp-1") != null;
+        boolean second = tracker.markIfFirst("exp-1") != null;
 
-        assertTrue(first, "First markTracked call should report the key as new");
-        assertFalse(second, "Second markTracked call should report the key as already tracked");
+        assertTrue(first, "First markIfFirst call should report the key as new");
+        assertFalse(second, "Second markIfFirst call should report the key as already tracked");
         assertTrue(tracker.isExperimentTracked("exp-1"));
     }
 
     /**
-     * Test 7: markTracked treats different keys independently
+     * Test 7: markIfFirst treats different keys independently
      */
     @Test
-    void testMarkTrackedTreatsKeysIndependently() {
+    void testMarkIfFirstTreatsKeysIndependently() {
         ExperimentTracker tracker = new ExperimentTracker();
 
-        boolean firstKey = tracker.markTracked("exp-1");
-        boolean secondKey = tracker.markTracked("exp-2");
+        boolean firstKey = tracker.markIfFirst("exp-1") != null;
+        boolean secondKey = tracker.markIfFirst("exp-2") != null;
 
         assertTrue(firstKey);
         assertTrue(secondKey);
     }
 
     /**
-     * Test 8: markTracked agrees with trackExperiment and clearTrackedExperiments
+     * Test 8: markIfFirst agrees with trackExperiment and clearTrackedExperiments
      */
     @Test
-    void testMarkTrackedAfterTrackExperimentAndClear() {
+    void testMarkIfFirstAfterTrackExperimentAndClear() {
         ExperimentTracker tracker = new ExperimentTracker();
         tracker.trackExperiment("exp-1");
 
-        boolean afterTrack = tracker.markTracked("exp-1");
+        boolean afterTrack = tracker.markIfFirst("exp-1") != null;
         tracker.clearTrackedExperiments();
-        boolean afterClear = tracker.markTracked("exp-1");
+        boolean afterClear = tracker.markIfFirst("exp-1") != null;
 
         assertFalse(afterTrack, "A key tracked through trackExperiment should not be new");
         assertTrue(afterClear, "A key should be new again after clearing");
     }
 
     /**
-     * Test 9: markTracked reports an evicted key as new again
+     * Test 9: markIfFirst reports an evicted key as new again
      */
     @Test
-    void testMarkTrackedAfterEviction() {
+    void testMarkIfFirstAfterEviction() {
         ExperimentTracker tracker = new ExperimentTracker();
-        tracker.markTracked("exp-0");
-        for (int i = 1; i <= 30; i++) tracker.markTracked("exp-" + i);
+        tracker.markIfFirst("exp-0");
+        for (int i = 1; i <= 30; i++) tracker.markIfFirst("exp-" + i);
 
-        boolean evicted = tracker.markTracked("exp-0");
+        boolean evicted = tracker.markIfFirst("exp-0") != null;
 
         assertTrue(evicted, "The least recently used key should have been evicted");
     }
 
     /**
-     * Test 10: markTracked is atomic under concurrent callers
+     * Test 10: markIfFirst is atomic under concurrent callers
      * Exactly one of many threads released at once for the same key gets true.
      */
     @RepeatedTest(5)
-    void testMarkTrackedConcurrentCallersSameKey() throws InterruptedException, ExecutionException {
+    void testMarkIfFirstConcurrentCallersSameKey() throws InterruptedException, ExecutionException {
         ExperimentTracker tracker = new ExperimentTracker();
         int threads = 32;
         CyclicBarrier barrier = new CyclicBarrier(threads);
@@ -254,7 +254,7 @@ class ExperimentTrackerTest {
             for (int i = 0; i < threads; i++) {
                 results.add(executor.submit(() -> {
                     barrier.await();
-                    return tracker.markTracked("exp-1");
+                    return tracker.markIfFirst("exp-1") != null;
                 }));
             }
 
