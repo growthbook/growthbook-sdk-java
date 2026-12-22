@@ -3,6 +3,7 @@ package growthbook.sdk.java.plugin.tracking;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.annotations.SerializedName;
+import growthbook.sdk.java.interleave.InterleaveExposure;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
@@ -25,6 +26,7 @@ final class TrackingEvent {
 
     static final String EXPERIMENT_VIEWED = "Experiment Viewed";
     static final String FEATURE_EVALUATED = "Feature Evaluated";
+    static final String INTERLEAVE_EXPOSURE = "Interleave Exposure";
 
     @SerializedName("event_name")
     private final String eventName;
@@ -78,6 +80,16 @@ final class TrackingEvent {
         return TrackingEvent.builder()
                 .eventName(FEATURE_EVALUATED)
                 .properties(properties)
+                .attributes(snapshot(userAttributes))
+                .sdkLanguage(SdkMetadata.LANGUAGE)
+                .sdkVersion(SdkMetadata.VERSION)
+                .build();
+    }
+
+    static TrackingEvent forInterleaveExposure(InterleaveExposure exposure, @Nullable JsonObject userAttributes) {
+        return TrackingEvent.builder()
+                .eventName(INTERLEAVE_EXPOSURE)
+                .properties(GrowthBookJsonUtils.getInstance().gson.toJsonTree(exposure).getAsJsonObject())
                 .attributes(snapshot(userAttributes))
                 .sdkLanguage(SdkMetadata.LANGUAGE)
                 .sdkVersion(SdkMetadata.VERSION)

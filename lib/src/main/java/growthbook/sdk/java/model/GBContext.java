@@ -3,6 +3,7 @@ package growthbook.sdk.java.model;
 import com.google.gson.JsonObject;
 import growthbook.sdk.java.util.ExperimentHelper;
 import growthbook.sdk.java.callback.FeatureUsageCallback;
+import growthbook.sdk.java.callback.InterleaveExposureCallback;
 import growthbook.sdk.java.callback.TrackingCallback;
 import growthbook.sdk.java.multiusermode.util.TransformationUtil;
 import growthbook.sdk.java.plugin.GrowthBookPlugin;
@@ -54,6 +55,9 @@ public class GBContext {
      * @param cacheKeyAttributes               Attribute names used to build the remote eval cache key.
      * @param remoteEvalCacheSize              Maximum number of remote eval responses kept in memory.
      * @param remoteEvalCacheTtlSeconds        Hard expiry (seconds) for cached remote eval responses; null disables time-based expiry.
+     * @param plugins                          Plugins that observe evaluations.
+     * @param interleavings                    Interleaving experiments by key, from the same payload as the features.
+     * @param interleaveExposureCallback       Receives every interleaved impression.
      */
     @Builder
     public GBContext(
@@ -79,7 +83,9 @@ public class GBContext {
             @Nullable List<String> cacheKeyAttributes,
             @Nullable Integer remoteEvalCacheSize,
             @Nullable Integer remoteEvalCacheTtlSeconds,
-            @Nullable List<GrowthBookPlugin> plugins
+            @Nullable List<GrowthBookPlugin> plugins,
+            @Nullable Map<String, InterleavingDefinition> interleavings,
+            @Nullable InterleaveExposureCallback interleaveExposureCallback
     ) {
         this.encryptionKey = encryptionKey;
         this.attributesJson = attributesJson == null ? "{}" : attributesJson;
@@ -110,6 +116,47 @@ public class GBContext {
         this.remoteEvalCacheSize = RemoteEvalRequestBuilder.normalizeCacheSize(remoteEvalCacheSize);
         this.remoteEvalCacheTtlSeconds = remoteEvalCacheTtlSeconds;
         this.plugins = plugins;
+        this.interleavings = interleavings;
+        this.interleaveExposureCallback = interleaveExposureCallback;
+    }
+
+    /**
+     * Backward-compatible constructor matching the full positional signature before interleaving
+     * was introduced.
+     */
+    public GBContext(
+            @Nullable String attributesJson,
+            @Nullable JsonObject attributes,
+            @Nullable String featuresJson,
+            @Nullable Map<String, Feature<?>> features,
+            @Nullable String encryptionKey,
+            @Nullable Boolean enabled,
+            Boolean isQaMode,
+            @Nullable String url,
+            Boolean allowUrlOverrides,
+            @Nullable Map<String, ?> forcedVariationsMap,
+            @Nullable TrackingCallback trackingCallback,
+            @Nullable FeatureUsageCallback featureUsageCallback,
+            @Nullable StickyBucketService stickyBucketService,
+            @Nullable Map<String, StickyAssignmentsDocument> stickyBucketAssignmentDocs,
+            @Nullable List<String> stickyBucketIdentifierAttributes,
+            @Nullable JsonObject savedGroups,
+            @Nullable String apiHost,
+            @Nullable String clientKey,
+            @Nullable Boolean remoteEval,
+            @Nullable List<String> cacheKeyAttributes,
+            @Nullable Integer remoteEvalCacheSize,
+            @Nullable Integer remoteEvalCacheTtlSeconds,
+            @Nullable List<GrowthBookPlugin> plugins
+    ) {
+        this(
+                attributesJson, attributes, featuresJson, features, encryptionKey, enabled,
+                isQaMode, url, allowUrlOverrides, forcedVariationsMap, trackingCallback,
+                featureUsageCallback, stickyBucketService, stickyBucketAssignmentDocs,
+                stickyBucketIdentifierAttributes, savedGroups, apiHost, clientKey, remoteEval,
+                cacheKeyAttributes, remoteEvalCacheSize, remoteEvalCacheTtlSeconds, plugins, null,
+                null
+        );
     }
 
     public GBContext(
@@ -338,13 +385,27 @@ public class GBContext {
     private List<GrowthBookPlugin> plugins;
 
     /**
+     * Interleaving experiments by key, from the same payload as the features.
+     */
+    @Nullable
+    private Map<String, InterleavingDefinition> interleavings;
+
+    /**
+     * Receives every interleaved impression of {@code GrowthBook.interleave}. Not needed with a
+     * tracking plugin, which reports them itself.
+     */
+    @Nullable
+    private InterleaveExposureCallback interleaveExposureCallback;
+
+    /**
      * The builder class to help create a context. You can use {@link #builder()} or the {@link GBContext} constructor
      */
     public static class GBContextBuilder {
         /**
-         * Sets the features and saved groups from one repository payload, such as
-         * {@code GBFeaturesRepository#getFeatureSnapshot()}, so the two always match.
-         * Same as calling {@code features(...)} and {@code savedGroups(...)}.
+         * Sets the features, saved groups and interleavings from one repository payload, such as
+         * {@code GBFeaturesRepository#getFeatureSnapshot()} or
+         * {@code NativeJavaGbFeatureRepository#getFeatureSnapshot()}, so they always match. Same as calling
+         * {@code features(...)}, {@code savedGroups(...)} and {@code interleavings(...)}.
          *
          * @param snapshot the payload to evaluate against
          * @return this builder
@@ -352,6 +413,7 @@ public class GBContext {
         public GBContextBuilder featureSnapshot(FeatureSnapshot snapshot) {
             this.features = snapshot.getParsedFeatures();
             this.savedGroups = snapshot.getParsedSavedGroups();
+            this.interleavings = snapshot.getParsedInterleavings();
             return this;
         }
 
@@ -365,6 +427,20 @@ public class GBContext {
          */
         public GBContextBuilder savedGroupsJson(@Nullable String savedGroupsJson) {
             this.savedGroups = TransformationUtil.transformSavedGroups(savedGroupsJson);
+            return this;
+        }
+
+        /**
+         * Sets the interleaving experiments from the {@code interleavings} JSON of the SDK payload,
+         * for a payload you fetched yourself. Invalid JSON results in no experiments. Needed for
+         * {@code GrowthBook.interleave}. With remote evaluation the experiments come from the remote
+         * response, like the features, and replace these.
+         *
+         * @param interleavingsJson decrypted interleavings as a JSON object string
+         * @return this builder
+         */
+        public GBContextBuilder interleavingsJson(@Nullable String interleavingsJson) {
+            this.interleavings = TransformationUtil.transformInterleavings(interleavingsJson);
             return this;
         }
     } // This stub is required for JavaDoc and is filled by Lombuk

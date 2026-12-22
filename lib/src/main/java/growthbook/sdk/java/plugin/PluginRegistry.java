@@ -1,6 +1,7 @@
 package growthbook.sdk.java.plugin;
 
 import com.google.gson.JsonObject;
+import growthbook.sdk.java.interleave.InterleaveExposure;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
@@ -25,6 +26,12 @@ public final class PluginRegistry {
 
     private final List<GrowthBookPlugin> plugins;
 
+    /**
+     * The answer of {@link #handlesInterleaveExposures()}, or null before it was first needed
+     */
+    @Nullable
+    private volatile Boolean handlesInterleaveExposures;
+
     public PluginRegistry(@Nullable List<GrowthBookPlugin> plugins) {
         if (plugins == null || plugins.isEmpty()) {
             this.plugins = Collections.emptyList();
@@ -43,6 +50,33 @@ public final class PluginRegistry {
         return plugins.isEmpty();
     }
 
+    /**
+     * Whether any plugin overrides {@link GrowthBookPlugin#onInterleaveExposure}, whose default
+     * drops the exposure.
+     */
+    public boolean handlesInterleaveExposures() {
+        Boolean known = this.handlesInterleaveExposures;
+        if (known == null) {
+            known = anyPluginHandlesInterleaveExposures();
+            this.handlesInterleaveExposures = known;
+        }
+        return known;
+    }
+
+    private boolean anyPluginHandlesInterleaveExposures() {
+        for (GrowthBookPlugin plugin : plugins) {
+            try {
+                if (plugin.getClass().getMethod("onInterleaveExposure", InterleaveExposure.class, JsonObject.class)
+                        .getDeclaringClass() != GrowthBookPlugin.class) {
+                    return true;
+                }
+            } catch (NoSuchMethodException e) {
+                log.debug("Plugin {} has no onInterleaveExposure", plugin.getClass().getName(), e);
+            }
+        }
+        return false;
+    }
+
     public void initAll() {
         if (plugins.isEmpty()) {
             return;
@@ -58,6 +92,7 @@ public final class PluginRegistry {
                 return true;
             }
         });
+        this.handlesInterleaveExposures = null;
     }
 
     public <V> void fireExperimentViewed(Experiment<V> experiment, ExperimentResult<V> result) {
@@ -95,6 +130,17 @@ public final class PluginRegistry {
                 plugin.onFeatureEvaluated(featureKey, result, userAttributes);
             } catch (Exception e) {
                 log.warn("Plugin {} onFeatureEvaluated failed",
+                        plugin.getClass().getName(), e);
+            }
+        }
+    }
+
+    public void fireInterleaveExposure(InterleaveExposure exposure, @Nullable JsonObject userAttributes) {
+        for (GrowthBookPlugin plugin : plugins) {
+            try {
+                plugin.onInterleaveExposure(exposure, userAttributes);
+            } catch (Exception e) {
+                log.warn("Plugin {} onInterleaveExposure failed",
                         plugin.getClass().getName(), e);
             }
         }

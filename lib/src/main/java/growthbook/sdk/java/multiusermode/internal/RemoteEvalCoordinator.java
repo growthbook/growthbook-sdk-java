@@ -1,8 +1,6 @@
 package growthbook.sdk.java.multiusermode.internal;
 
-import com.google.gson.JsonObject;
 import growthbook.sdk.java.exception.FeatureFetchException;
-import growthbook.sdk.java.model.Feature;
 import growthbook.sdk.java.model.FeatureRefreshEvent;
 import growthbook.sdk.java.model.RequestBodyForRemoteEval;
 import growthbook.sdk.java.multiusermode.configurations.EvaluationContext;
@@ -22,7 +20,6 @@ import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
 import java.time.Duration;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -97,7 +94,7 @@ public final class RemoteEvalCoordinator {
         }
         try {
             RemoteEvalResponse response = fetchResponse(mergedUserContext);
-            GlobalContext remoteGlobalContext = buildGlobalContext(response.getFeatures(), response.getSavedGroups());
+            GlobalContext remoteGlobalContext = buildGlobalContext(response);
             return new EvaluationContext(remoteGlobalContext, mergedUserContext, new EvaluationContext.StackContext(), this.options);
         } catch (FeatureFetchException e) {
             log.warn("Remote evaluation request failed. Falling back to local feature context.", e);
@@ -133,7 +130,7 @@ public final class RemoteEvalCoordinator {
      */
     public void refresh(RequestBodyForRemoteEval requestBodyForRemoteEval) throws FeatureFetchException {
         RemoteEvalResponse response = getService().fetch(requestBodyForRemoteEval);
-        this.fallbackContext = buildGlobalContext(response.getFeatures(), response.getSavedGroups());
+        this.fallbackContext = buildGlobalContext(response);
         invalidateCache();
     }
 
@@ -312,16 +309,17 @@ public final class RemoteEvalCoordinator {
         // so a second read could return a different (or, before first write, null) context.
         GlobalContext context = this.fallbackContext;
         if (context == null) {
-            context = buildGlobalContext(Collections.emptyMap(), new JsonObject());
+            context = buildGlobalContext(new RemoteEvalResponse(null, null));
             this.fallbackContext = context;
         }
         return context;
     }
 
-    private GlobalContext buildGlobalContext(Map<String, Feature<?>> features, JsonObject savedGroups) {
+    private GlobalContext buildGlobalContext(RemoteEvalResponse response) {
         return GlobalContext.builder()
-                .features(features == null ? Collections.emptyMap() : features)
-                .savedGroups(savedGroups == null ? new JsonObject() : savedGroups)
+                .features(response.getFeatures())
+                .savedGroups(response.getSavedGroups())
+                .interleavings(response.getInterleavings())
                 .enabled(this.options.getEnabled())
                 .qaMode(this.options.getIsQaMode())
                 .forcedFeatureValues(this.options.getGlobalForcedFeatureValues())

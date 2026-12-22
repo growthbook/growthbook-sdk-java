@@ -174,6 +174,11 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
     private final AtomicReference<String> savedGroupsJson = new AtomicReference<>(EMPTY_JSON_OBJECT_STRING);
 
     /**
+     * All parts of the last payload together, swapped as one
+     */
+    private final AtomicReference<FeatureSnapshot> snapshot = new AtomicReference<>(FeatureSnapshot.EMPTY);
+
+    /**
      * Allows you to get the features JSON from the provided {@link NativeJavaGbFeatureRepository#getFeaturesEndpoint()}.
      * You must call {@link NativeJavaGbFeatureRepository#initialize()} before calling this method
      * or your features would not have loaded.
@@ -304,6 +309,17 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
     @Nullable
     public String getSavedGroupsJson() {
         return savedGroupsJson.get();
+    }
+
+    /**
+     * The current payload as one immutable snapshot, for
+     * {@code GBContext.builder().featureSnapshot(...)}. Prefer this over the individual getters when
+     * consuming more than one part of the payload, because a refresh can land between two calls.
+     *
+     * @return the snapshot from the most recent successful refresh; empty before the first one
+     */
+    public FeatureSnapshot getFeatureSnapshot() {
+        return snapshot.get();
     }
 
     /**
@@ -737,11 +753,14 @@ public class NativeJavaGbFeatureRepository implements IGBFeaturesRepository {
                     }
                 }
 
+                String refreshedInterleavings = InterleavingsExtractor.extract(jsonObject, this.encryptionKey);
                 boolean featuresChanged = !Objects.equals(this.featuresJson.get(), refreshedFeatures)
-                        || !Objects.equals(this.savedGroupsJson.get(), refreshedSavedGroups);
+                        || !Objects.equals(this.savedGroupsJson.get(), refreshedSavedGroups)
+                        || !Objects.equals(this.snapshot.get().getInterleavingsJson(), refreshedInterleavings);
 
                 this.featuresJson.set(refreshedFeatures);
                 this.savedGroupsJson.set(refreshedSavedGroups);
+                this.snapshot.set(FeatureSnapshot.parse(refreshedFeatures, refreshedSavedGroups, refreshedInterleavings));
                 this.hasFeatureData.set(true);
                 if (!isFromCache) {
                     this.lastSuccessfulFetchAtMillis.set(System.currentTimeMillis());

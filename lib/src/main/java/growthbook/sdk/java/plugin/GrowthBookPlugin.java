@@ -1,6 +1,7 @@
 package growthbook.sdk.java.plugin;
 
 import com.google.gson.JsonObject;
+import growthbook.sdk.java.interleave.InterleaveExposure;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
@@ -64,6 +65,14 @@ public interface GrowthBookPlugin {
                                         FeatureResult<V> result,
                                         @Nullable JsonObject userAttributes) {
         onFeatureEvaluated(featureKey, result);
+    }
+
+    /**
+     * Invoked once per interleaved list, with no de-duplication.
+     *
+     * @param userAttributes the user's attributes, or {@code null} when unavailable
+     */
+    default void onInterleaveExposure(InterleaveExposure exposure, @Nullable JsonObject userAttributes) {
     }
 
     /**

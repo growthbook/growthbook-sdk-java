@@ -165,8 +165,8 @@ groups, rules that reference them by ID match nobody (or, for exclusions, everyb
 | Source | Builder call |
 | --- | --- |
 | `GBFeaturesRepository` | `.featureSnapshot(repo.getFeatureSnapshot())` |
-| `NativeJavaGbFeatureRepository` | `.featuresJson(repo.getFeaturesJson()).savedGroupsJson(repo.getSavedGroupsJson())` |
-| Your own fetch | `.featuresJson(...)` and `.savedGroupsJson(...)` from the response's `features` and `savedGroups` |
+| `NativeJavaGbFeatureRepository` | `.featureSnapshot(repo.getFeatureSnapshot())` |
+| Your own fetch | `.featuresJson(...)` and `.savedGroupsJson(...)` from the response's `features` and `savedGroups`, plus `.interleavingsJson(...)` from its `interleavings` for [interleaving](#interleaving) |
 
 `GrowthBookClient` handles this itself. After a refresh, build a new `GBContext` from the repository.
 
@@ -391,6 +391,64 @@ What to know before you ship:
 
 Full reference, including custom services and every option:
 [Sticky Bucketing](https://docs.growthbook.io/lib/java#sticky-bucketing).
+
+## Interleaving
+
+Interleaving experiments (an Enterprise feature, in private beta) compare two rankers, e.g. two search
+or recommendation algorithms. Instead of splitting users between them, `interleave` merges both
+rankers' lists into one every time a list is shown, and reports which ranker contributed each item.
+See the [Interleaving docs](https://docs.growthbook.io/experimentation-analysis/interleaving) for the
+concept.
+
+```java
+GrowthBookClient gb = new GrowthBookClient(Options.builder()
+        .apiHost("https://cdn.growthbook.io")
+        .clientKey("sdk-abc123")
+        // Not needed with GrowthBookTrackingPlugin, which reports exposures itself
+        .interleaveExposureCallback(exposure -> warehouse.track("Interleave Exposure", exposure))
+        .build());
+gb.initialize();
+
+InterleaveResult<Product> ranking = gb.interleave(
+        InterleaveOptions.<Product, RankerConfig>builder()
+                .key("search-ranking")
+                .configClass(RankerConfig.class)
+                // Called once per ranker, with its config from GrowthBook
+                .getList(config -> rankingService.rank(query, config))
+                // What getList gets while the experiment isn't running
+                .fallbackConfig(new RankerConfig("v1"))
+                .getItemId(Product::getId)
+                .build(),
+        user);
+
+show(ranking.getResult());
+
+// On a click, or any other engagement with an item of the list
+analytics.track("Product Clicked", ranking.eventProperties(product.getId()));
+```
+
+`GrowthBook.interleave(options)` does the same for a single user.
+
+| Option | Default | Use it to |
+| --- | --- | --- |
+| `rankingId` | A random UUID | Keep one id per query and reuse it across pages: the same payload and id always give the same order |
+| `getItemId` | The item itself, for strings and integers | Name the id of any other item type |
+| `maxItems` | No cap | Return only the first page of long lists |
+| `enabled` | `true` | Skip interleaving for one call, e.g. when the user picked a sort order |
+| `executor` | None | Run the second ranker in parallel; what `getList` shares between the two calls must then be thread-safe. By default the calling thread runs one ranker after the other, which adds their latencies |
+
+What to know before you ship:
+
+- **When a list isn't interleaved**, one ranker's list is served, no exposure is reported and
+  `getReason()` says why, e.g. `NO_EXPERIMENT` for a mistyped key or `NOT_TARGETED`.
+- **Failures.** If only the second ranker throws an exception, it is logged and the first one's list is
+  served. If the first fails, `interleave` throws its exception. An `Error` is always thrown.
+- **`executor` with sticky bucketing.** Don't evaluate experiments through the same `GrowthBook` inside
+  `getList`: two evaluations at once can overwrite each other's stored assignment. Evaluate them before
+  the call, or use `GrowthBookClient`.
+- **Don't re-sort or filter** `getResult()`: the analysis relies on the order.
+- **Slow rankers.** `getInterleaveRankers(RankerConfig.class)` returns every experiment's rankers, so a
+  background job can pre-compute their rankings.
 
 ## Contributing
 

@@ -2,6 +2,8 @@ package growthbook.sdk.java.repository;
 
 import com.google.gson.JsonObject;
 import growthbook.sdk.java.model.Feature;
+import growthbook.sdk.java.model.InterleavingDefinition;
+import growthbook.sdk.java.multiusermode.util.TransformationUtil;
 
 import java.util.Collections;
 import java.util.Map;
@@ -11,7 +13,7 @@ import java.util.Map;
  * strings and their parsed forms, captured together.
  *
  * <p>The repository swaps a single {@code AtomicReference<FeatureSnapshot>} on
- * refresh, so a reader always observes features and saved groups from the SAME
+ * refresh, so a reader always observes features, saved groups and interleavings from the SAME
  * payload. Reading the parts through separate getters across a concurrent
  * refresh could otherwise pair new features with old saved groups.
  */
@@ -20,22 +22,30 @@ public final class FeatureSnapshot {
             GBFeaturesRepository.EMPTY_JSON_OBJECT_STRING,
             GBFeaturesRepository.EMPTY_JSON_OBJECT_STRING,
             Collections.emptyMap(),
-            new JsonObject()
+            new JsonObject(),
+            "",
+            Collections.emptyMap()
     );
 
     private final String featuresJson;
     private final String savedGroupsJson;
     private final Map<String, Feature<?>> parsedFeatures;
     private final JsonObject parsedSavedGroups;
+    private final String interleavingsJson;
+    private final Map<String, InterleavingDefinition> parsedInterleavings;
 
     FeatureSnapshot(String featuresJson,
                     String savedGroupsJson,
                     Map<String, Feature<?>> parsedFeatures,
-                    JsonObject parsedSavedGroups) {
+                    JsonObject parsedSavedGroups,
+                    String interleavingsJson,
+                    Map<String, InterleavingDefinition> parsedInterleavings) {
         this.featuresJson = featuresJson;
         this.savedGroupsJson = savedGroupsJson;
         this.parsedFeatures = parsedFeatures;
         this.parsedSavedGroups = parsedSavedGroups;
+        this.interleavingsJson = interleavingsJson;
+        this.parsedInterleavings = parsedInterleavings;
     }
 
     /**
@@ -53,7 +63,23 @@ public final class FeatureSnapshot {
                                      String savedGroupsJson,
                                      Map<String, Feature<?>> parsedFeatures,
                                      JsonObject parsedSavedGroups) {
-        return new FeatureSnapshot(featuresJson, savedGroupsJson, parsedFeatures, parsedSavedGroups);
+        return new FeatureSnapshot(featuresJson, savedGroupsJson, parsedFeatures, parsedSavedGroups,
+                "", Collections.emptyMap());
+    }
+
+    /**
+     * Parses one payload. A part that can't be parsed is empty.
+     */
+    static FeatureSnapshot parse(String featuresJson, String savedGroupsJson, String interleavingsJson) {
+        Map<String, Feature<?>> features = TransformationUtil.transformFeatures(featuresJson);
+        JsonObject savedGroups = TransformationUtil.transformSavedGroups(savedGroupsJson);
+        return new FeatureSnapshot(
+                featuresJson,
+                savedGroupsJson,
+                features == null ? Collections.emptyMap() : features,
+                savedGroups == null ? new JsonObject() : savedGroups,
+                interleavingsJson,
+                TransformationUtil.transformInterleavings(interleavingsJson));
     }
 
     public String getFeaturesJson() {
@@ -70,5 +96,19 @@ public final class FeatureSnapshot {
 
     public JsonObject getParsedSavedGroups() {
         return parsedSavedGroups;
+    }
+
+    /**
+     * @return the payload's decrypted {@code interleavings} JSON, or an empty string when it had none
+     */
+    public String getInterleavingsJson() {
+        return interleavingsJson;
+    }
+
+    /**
+     * @return the payload's interleaving experiments by key; empty when it had none
+     */
+    public Map<String, InterleavingDefinition> getParsedInterleavings() {
+        return parsedInterleavings;
     }
 }

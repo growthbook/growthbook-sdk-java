@@ -39,7 +39,9 @@ public class RemoteEvalResponseParser {
                 ? new JsonObject()
                 : TransformationUtil.transformSavedGroups(savedGroupsElement.toString());
 
-        return new RemoteEvalResponse(features, savedGroups);
+        JsonElement interleavingsElement = jsonObject.get(FeatureResponseKey.INTERLEAVINGS_KEY.getKey());
+        return new RemoteEvalResponse(features, savedGroups, TransformationUtil.transformInterleavings(
+                interleavingsElement == null ? null : interleavingsElement.toString()));
     }
 
     private JsonObject parseJsonObject(String responseJson) throws FeatureFetchException {

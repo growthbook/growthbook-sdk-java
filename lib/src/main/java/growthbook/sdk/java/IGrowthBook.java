@@ -1,6 +1,9 @@
 package growthbook.sdk.java;
 
 import growthbook.sdk.java.callback.ExperimentRunCallback;
+import growthbook.sdk.java.interleave.InterleaveOptions;
+import growthbook.sdk.java.interleave.InterleaveRanker;
+import growthbook.sdk.java.interleave.InterleaveResult;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureKey;
@@ -13,6 +16,12 @@ import java.util.Map;
 interface IGrowthBook {
 
     <ValueType> ExperimentResult<ValueType> run(Experiment<ValueType> experiment);
+
+    <T, C> InterleaveResult<T> interleave(InterleaveOptions<T, C> options);
+
+    <C> Map<String, List<InterleaveRanker<C>>> getInterleaveRankers(Class<C> configClass);
+
+    <C> List<InterleaveRanker<C>> getInterleaveRankersForKey(String key, Class<C> configClass);
 
     void subscribe(ExperimentRunCallback callback);
 

@@ -1,5 +1,7 @@
 package growthbook.sdk.java.plugin;
 
+import com.google.gson.JsonObject;
+import growthbook.sdk.java.interleave.InterleaveExposure;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
@@ -11,6 +13,8 @@ import java.util.Collections;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PluginRegistryTest {
 
@@ -112,5 +116,38 @@ class PluginRegistryTest {
         registry.closeAll();
 
         assertEquals(1, events.get(), "null entries must be ignored, good plugin still dispatched to");
+    }
+
+    @Test
+    void handlesInterleaveExposuresOnlyWhenAPluginOverridesTheHook() {
+        GrowthBookPlugin withoutHook = new GrowthBookPlugin() { };
+        GrowthBookPlugin withHook = new GrowthBookPlugin() {
+            @Override
+            public void onInterleaveExposure(InterleaveExposure exposure, JsonObject userAttributes) {
+            }
+        };
+
+        assertFalse(new PluginRegistry(null).handlesInterleaveExposures());
+        assertFalse(new PluginRegistry(Collections.singletonList(withoutHook)).handlesInterleaveExposures());
+        assertTrue(new PluginRegistry(Arrays.asList(withoutHook, withHook)).handlesInterleaveExposures());
+    }
+
+    @Test
+    void droppedPluginNoLongerHandlesInterleaveExposures() {
+        PluginRegistry registry = new PluginRegistry(Collections.singletonList(new GrowthBookPlugin() {
+            @Override
+            public void init() {
+                throw new IllegalStateException("init");
+            }
+
+            @Override
+            public void onInterleaveExposure(InterleaveExposure exposure, JsonObject userAttributes) {
+            }
+        }));
+        assertTrue(registry.handlesInterleaveExposures());
+
+        registry.initAll();
+
+        assertFalse(registry.handlesInterleaveExposures());
     }
 }
