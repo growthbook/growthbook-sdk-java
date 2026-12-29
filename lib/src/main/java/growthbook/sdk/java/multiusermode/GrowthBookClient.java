@@ -43,8 +43,7 @@ import growthbook.sdk.java.stickyBucketing.AsyncStickyBucketService;
 import growthbook.sdk.java.stickyBucketing.StickyBucketDocWriter;
 import growthbook.sdk.java.stickyBucketing.SyncOffloadStickyBucketAdapter;
 import growthbook.sdk.java.util.GrowthBookJsonUtils;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import growthbook.sdk.java.util.PayloadUtils;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
@@ -263,6 +262,89 @@ public class GrowthBookClient {
     public Diagnostics getDiagnostics() {
         return this.diagnosticsProvider.getDiagnostics();
     }
+
+    // region Read-only payload accessors
+
+    /**
+     * The feature definitions the SDK has currently loaded, keyed by feature key.
+     *
+     * <p>Thread-safe and read-only: returns a defensive, unmodifiable snapshot of the shared feature
+     * state, so a concurrent refresh can never surface a partially updated map to the caller. Returns
+     * an empty map — never {@code null} — before {@link #initialize()} completes, and in remote-eval
+     * mode returns the features from the most recent {@link #refreshForRemoteEval(RequestBodyForRemoteEval)}.
+     *
+     * @return an unmodifiable snapshot of the loaded features
+     */
+    public Map<String, Feature<?>> getFeatures() {
+        if (this.options.isRemoteEvalEnabled()) {
+            return unmodifiableFeatures(this.remoteEvalCoordinator.getFallbackFeatures());
+        }
+        GBFeaturesRepository repository = currentRepository();
+        return repository == null
+                ? Collections.<String, Feature<?>>emptyMap()
+                : unmodifiableFeatures(repository.getParsedFeatures());
+    }
+
+    /**
+     * The auto-experiment definitions carried by the current payload's {@code experiments} array.
+     *
+     * <p>Thread-safe and read-only. This array is only delivered by the features endpoint, so it is
+     * populated only in the repository-backed refresh modes; in remote-eval mode the fallback state
+     * carries no {@code experiments} and this always returns empty. Returns an empty list — never
+     * {@code null} — when the payload carries no {@code experiments} array (the common case for a
+     * backend SDK) or before load.
+     *
+     * @return an unmodifiable snapshot of the loaded experiments
+     */
+    public List<Experiment<?>> getExperiments() {
+        return PayloadUtils.extractExperiments(getDecryptedPayload());
+    }
+
+    /**
+     * The raw feature payload the SDK loaded, in the same shape as the features endpoint response
+     * (features, saved groups, and — when the endpoint is encrypted — the {@code encrypted*} fields
+     * exactly as received).
+     *
+     * <p>Thread-safe and read-only: returns a freshly parsed object the caller may mutate freely.
+     * Returns an empty object — never {@code null} — before load. In remote-eval mode the payload is
+     * reconstructed from the already-plaintext fallback state, so it equals {@link #getDecryptedPayload()}.
+     *
+     * @return the raw payload as a JSON object
+     */
+    public JsonObject getPayload() {
+        if (this.options.isRemoteEvalEnabled()) {
+            return this.remoteEvalCoordinator.getFallbackPayload();
+        }
+        GBFeaturesRepository repository = currentRepository();
+        return repository == null ? new JsonObject() : repository.getPayloadObject();
+    }
+
+    /**
+     * The current payload with any encrypted fields decrypted to plaintext; equal to
+     * {@link #getPayload()} when the payload is not encrypted.
+     *
+     * <p>Thread-safe and read-only: returns a freshly built object the caller may mutate freely.
+     * Returns an empty object — never {@code null} — before load. The decryption key is used only to
+     * decrypt and is never logged.
+     *
+     * @return the decrypted payload as a JSON object
+     */
+    public JsonObject getDecryptedPayload() {
+        if (this.options.isRemoteEvalEnabled()) {
+            return getPayload();
+        }
+        GBFeaturesRepository repository = currentRepository();
+        return repository == null ? new JsonObject() : repository.getDecryptedPayloadObject();
+    }
+
+    private static Map<String, Feature<?>> unmodifiableFeatures(Map<String, Feature<?>> source) {
+        if (source == null || source.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return Collections.unmodifiableMap(PayloadUtils.copyFeatures(source));
+    }
+
+    // endregion Read-only payload accessors
 
     /**
      * Initializes the feature repository or remote-eval service.
