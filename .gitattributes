@@ -10,3 +10,7 @@
 # Unedited copy of the upstream JS SDK cases.json, collapsed in GitHub diffs.
 # -text keeps its bytes unchanged on checkout, so its sha256 matches source.json.
 /lib/src/test/resources/cases/cases.json linguist-generated=true -text
+
+# Golden files are compared byte-for-byte with LF output generated at runtime;
+# a crlf checkout (Windows autocrlf) must not rewrite them
+growthbook-codegen/src/test/resources/** text eol=lf

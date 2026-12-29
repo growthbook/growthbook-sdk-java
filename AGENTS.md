@@ -16,9 +16,7 @@ via JitPack) and versioned by release-please.
 | `growthbook-cache-jcache` | Cache adapter for any JSR-107 provider. |
 | `growthbook-cache-caffeine` | Cache adapter backed by Caffeine. |
 | `growthbook-cache-redis` | Redis adapters: a `GbCacheManager` (`cache.redis`) and a `StickyBucketService` (`cache.redis.stickybucket`), each in a Jedis and a Lettuce flavour, plus the non-blocking `LettuceAsyncStickyBucketService` (an `AsyncStickyBucketService`). |
-
-The `growthbook-codegen/` directory exists in the working tree but is **not** in `settings.gradle` —
-it lives on a feature branch. `./gradlew :growthbook-codegen:test` fails with "Project not found".
+| `growthbook-codegen` | Build-time generator of typed feature-key constants (`TypedKey`) from GrowthBook feature definitions. Not a runtime dependency. |
 
 ## Commands
 
@@ -118,6 +116,7 @@ a future that never completes. Do not use a real timer or a gate with a deadline
 | --- | --- |
 | `lib` | third-party libraries only — no internal modules |
 | `growthbook-cache-*` | `api project(':lib')` + its cache provider |
+| `growthbook-codegen` | third-party libraries only — not `lib`; only the generated source references the SDK, and a test compiles it against `lib` through a separate configuration |
 
 A new cache backend is a new module implementing `GbCacheManager`, never a change to `lib`.
 

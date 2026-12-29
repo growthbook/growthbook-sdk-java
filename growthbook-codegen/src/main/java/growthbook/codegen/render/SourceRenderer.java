@@ -1,0 +1,239 @@
+package growthbook.codegen.render;
+
+import growthbook.codegen.constants.Messages;
+import growthbook.codegen.exception.CodegenException;
+import growthbook.codegen.model.FeatureDefinition;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * Renders the constants class source from feature definitions.
+ * Pure: no filesystem or network access, deterministic output
+ * (keys sorted alphabetically, no timestamps) so regeneration yields clean git diffs.
+ *
+ * <p>The output is a final class rather than an enum on purpose: an enum cannot
+ * carry a distinct generic type per constant, which would destroy the type safety
+ * {@code TypedKey} provides.
+ *
+ * <p>Stateless, so one instance can be shared between threads.
+ */
+public final class SourceRenderer {
+
+    /**
+     * Every constant is assigned in the static initializer, which the JVM limits to 65,535 bytes, and a
+     * json constant takes 12 of them. Java cannot spread the assignments over several methods.
+     */
+    private static final int MAX_CONSTANTS = 5_000;
+
+    /** Up to this many constants, {@code ALL} is a single expression; larger lists are filled in chunks. */
+    private static final int ALL_CHUNK_SIZE = 1_000;
+
+    /**
+     * Simple names the generated source refers to. A generated class with one of these names would
+     * shadow the type or clash with its import.
+     */
+    private static final Set<String> USED_TYPE_NAMES = usedTypeNames();
+
+    private static Set<String> usedTypeNames() {
+        Set<String> names = new HashSet<>(Arrays.asList(
+                "TypedKey", "List", "ArrayList", "Collections", "Arrays", "Deprecated"));
+        for (TypeMapping mapping : TypeMapping.values()) {
+            names.add(mapping.getJavaType());
+        }
+        return names;
+    }
+
+    /**
+     * A conflicting class name is rejected even when the given features do not use the type, so that
+     * adding a feature later cannot break an existing setup.
+     *
+     * @param packageName package of the generated class; must not be null and is not validated here
+     * @param className   simple name of the generated class; must not be null
+     * @param features    definitions to render, in any order; neither the list nor its elements may be
+     *                    null; the list is not modified
+     * @return the generated source together with any skipped (unsupported) features; never null
+     * @throws NullPointerException when an argument or a list element is null
+     * @throws CodegenException when the class name conflicts with a type the generated source uses,
+     *                          or feature keys are repeated or map to invalid, reserved or colliding
+     *                          constant names, or there are more features than one class can hold
+     */
+    public RenderResult render(String packageName, String className, List<FeatureDefinition> features) {
+        Objects.requireNonNull(packageName, "packageName must not be null");
+        Objects.requireNonNull(className, "className must not be null");
+        Objects.requireNonNull(features, "features must not be null");
+        if (USED_TYPE_NAMES.contains(className)) {
+            throw new CodegenException(Messages.conflictingClassName(className));
+        }
+        List<FeatureDefinition> sorted = new ArrayList<>(features);
+        sorted.sort(Comparator.comparing(FeatureDefinition::getKey));
+
+        List<FeatureDefinition> renderable = new ArrayList<>();
+        List<FeatureDefinition> skipped = new ArrayList<>();
+        for (FeatureDefinition feature : sorted) {
+            (TypeMapping.forValueType(feature.getValueType()).isPresent() ? renderable : skipped).add(feature);
+        }
+
+        if (renderable.size() > MAX_CONSTANTS) {
+            throw new CodegenException(Messages.tooManyFeatures(renderable.size(), MAX_CONSTANTS));
+        }
+
+        List<String> keys = new ArrayList<>(renderable.size());
+        for (FeatureDefinition feature : renderable) {
+            keys.add(feature.getKey());
+        }
+        Map<String, String> keyToName = ConstantNameMapper.buildConstantNames(keys);
+
+        List<FeatureConstant> constants = new ArrayList<>(renderable.size());
+        for (FeatureDefinition feature : renderable) {
+            constants.add(new FeatureConstant(feature, keyToName.get(feature.getKey()),
+                    TypeMapping.forValueType(feature.getValueType()).get()));
+        }
+
+        return new RenderResult(renderSource(packageName, className, constants), constants.size(), skipped);
+    }
+
+    private static String renderSource(String packageName, String className, List<FeatureConstant> constants) {
+        StringBuilder source = new StringBuilder();
+        source.append("// Generated by growthbook-codegen. Do not edit manually.\n");
+        source.append("package ").append(packageName).append(";\n");
+        source.append("\n");
+        source.append("import growthbook.sdk.java.model.TypedKey;\n");
+        for (String requiredImport : collectRequiredImports(constants)) {
+            source.append("import ").append(requiredImport).append(";\n");
+        }
+        source.append("\n");
+        source.append("public final class ").append(className).append(" {\n");
+        source.append("\n");
+        for (FeatureConstant constant : constants) {
+            appendConstant(source, constant);
+        }
+        appendAllList(source, constants);
+        source.append("\n");
+        source.append("    private ").append(className).append("() {}\n");
+        source.append("}\n");
+        return source.toString();
+    }
+
+    private static TreeSet<String> collectRequiredImports(List<FeatureConstant> constants) {
+        TreeSet<String> imports = new TreeSet<>();
+        for (FeatureConstant constant : constants) {
+            constant.mapping.getRequiredImport().ifPresent(imports::add);
+        }
+        imports.add("java.util.Collections");
+        imports.add("java.util.List");
+        if (constants.size() > ALL_CHUNK_SIZE) {
+            imports.add("java.util.ArrayList");
+        } else if (!constants.isEmpty()) {
+            imports.add("java.util.Arrays");
+        }
+        return imports;
+    }
+
+    private static void appendConstant(StringBuilder source, FeatureConstant constant) {
+        String description = javadocText(constant.feature.getDescription());
+        boolean archived = constant.feature.isArchived();
+        if (description != null && archived) {
+            source.append("    /**\n");
+            source.append("     * ").append(description).append("\n");
+            source.append("     *\n");
+            source.append("     * @deprecated archived in GrowthBook.\n");
+            source.append("     */\n");
+        } else if (description != null) {
+            source.append("    /** ").append(description).append(" */\n");
+        } else if (archived) {
+            source.append("    /** @deprecated archived in GrowthBook. */\n");
+        }
+        if (archived) {
+            source.append("    @Deprecated\n");
+        }
+        source.append("    public static final TypedKey<").append(constant.mapping.getJavaType()).append("> ")
+                .append(constant.constantName)
+                .append(" = ").append(constant.mapping.factoryInvocation(constant.feature.getKey()))
+                .append(";\n");
+    }
+
+    private static void appendAllList(StringBuilder source, List<FeatureConstant> constants) {
+        source.append("\n");
+        source.append("    /** Every generated feature key, e.g. for startup validation. */\n");
+        if (constants.isEmpty()) {
+            source.append("    public static final List<TypedKey<?>> ALL = Collections.emptyList();\n");
+            return;
+        }
+        if (constants.size() > ALL_CHUNK_SIZE) {
+            appendChunkedAllList(source, constants);
+            return;
+        }
+        source.append("    public static final List<TypedKey<?>> ALL = Collections.unmodifiableList(Arrays.<TypedKey<?>>asList(\n");
+        for (int i = 0; i < constants.size(); i++) {
+            source.append("            ").append(constants.get(i).constantName);
+            source.append(i < constants.size() - 1 ? ",\n" : "));\n");
+        }
+    }
+
+    /** Keeps the code that fills {@code ALL} out of the static initializer, see {@link #MAX_CONSTANTS}. */
+    private static void appendChunkedAllList(StringBuilder source, List<FeatureConstant> constants) {
+        source.append("    public static final List<TypedKey<?>> ALL = allKeys();\n");
+        source.append("\n");
+        source.append("    private static List<TypedKey<?>> allKeys() {\n");
+        source.append("        List<TypedKey<?>> keys = new ArrayList<>(").append(constants.size()).append(");\n");
+        for (int start = 0; start < constants.size(); start += ALL_CHUNK_SIZE) {
+            source.append("        addKeysFrom").append(start).append("(keys);\n");
+        }
+        source.append("        return Collections.unmodifiableList(keys);\n");
+        source.append("    }\n");
+        for (int start = 0; start < constants.size(); start += ALL_CHUNK_SIZE) {
+            source.append("\n");
+            source.append("    private static void addKeysFrom").append(start).append("(List<TypedKey<?>> keys) {\n");
+            for (FeatureConstant constant
+                    : constants.subList(start, Math.min(start + ALL_CHUNK_SIZE, constants.size()))) {
+                source.append("        keys.add(").append(constant.constantName).append(");\n");
+            }
+            source.append("    }\n");
+        }
+    }
+
+    /**
+     * Feature descriptions are arbitrary text: whitespace is collapsed, HTML is
+     * escaped, {@code *}{@code /} is neutralized and backslashes become entities —
+     * javac processes {@code \\u} unicode escapes even inside comments, so a raw
+     * backslash (e.g. a Windows path) could otherwise make the emitted file uncompilable.
+     * {@code @} becomes an entity too, so text such as {@code @owner} is not read as a Javadoc tag.
+     *
+     * @return sanitized single-line Javadoc text, or null when there is nothing to render
+     */
+    private static String javadocText(String description) {
+        if (description == null) {
+            return null;
+        }
+        String text = description.trim().replaceAll("[\\s\\p{Cntrl}]+", " ");
+        if (text.isEmpty()) {
+            return null;
+        }
+        return text.replace("&", "&amp;")
+                .replace("\\", "&#92;")
+                .replace("@", "&#64;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("*/", "*&#47;");
+    }
+
+    private static final class FeatureConstant {
+        final FeatureDefinition feature;
+        final String constantName;
+        final TypeMapping mapping;
+
+        FeatureConstant(FeatureDefinition feature, String constantName, TypeMapping mapping) {
+            this.feature = feature;
+            this.constantName = constantName;
+            this.mapping = mapping;
+        }
+    }
+}
