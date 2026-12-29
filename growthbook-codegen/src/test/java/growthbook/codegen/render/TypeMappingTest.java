@@ -54,15 +54,15 @@ class TypeMappingTest {
     }
 
     @Test
-    @DisplayName("Verify: 'json' maps to TypedKey.of(key, JsonObject.class) and requires the Gson import")
-    void mapsJsonToJsonObjectFactoryWithImport() {
+    @DisplayName("Verify: 'json' maps to TypedKey.of(key, JsonElement.class) and requires the Gson import")
+    void mapsJsonToJsonElementFactoryWithImport() {
         // Given
         TypeMapping mapping = mappingFor("json");
 
         // Then
-        assertEquals("JsonObject", mapping.getJavaType());
-        assertEquals("TypedKey.of(\"cfg\", JsonObject.class)", mapping.factoryInvocation("cfg"));
-        assertEquals(Optional.of("com.google.gson.JsonObject"), mapping.getRequiredImport());
+        assertEquals("JsonElement", mapping.getJavaType());
+        assertEquals("TypedKey.of(\"cfg\", JsonElement.class)", mapping.factoryInvocation("cfg"));
+        assertEquals(Optional.of("com.google.gson.JsonElement"), mapping.getRequiredImport());
     }
 
     @Test

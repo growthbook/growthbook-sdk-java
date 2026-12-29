@@ -5,8 +5,11 @@ import growthbook.codegen.TestResources;
 import growthbook.codegen.model.FeatureDefinition;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -71,13 +74,13 @@ class SourceRendererTest {
     }
 
     @Test
-    @DisplayName("Verify: the JsonObject import is omitted when no json feature is present")
-    void omitsJsonObjectImportWithoutJsonFeatures() {
+    @DisplayName("Verify: the JsonElement import is omitted when no json feature is present")
+    void omitsJsonElementImportWithoutJsonFeatures() {
         // When
         String source = render(new FeatureDefinition("theme", "string", false)).getSource();
 
         // Then
-        assertFalse(source.contains("import com.google.gson.JsonObject;"));
+        assertFalse(source.contains("import com.google.gson.JsonElement;"));
     }
 
     @Test
@@ -142,6 +145,28 @@ class SourceRendererTest {
     }
 
     @Test
+    @DisplayName("Verify: @ in descriptions is escaped so it cannot start a Javadoc block or inline tag")
+    void escapesJavadocTagsInDescriptions() {
+        // When
+        String source = render(new FeatureDefinition("theme", "string", false, "@owner see {@link")).getSource();
+
+        // Then
+        assertTrue(source.contains("/** &#64;owner see {&#64;link */"));
+    }
+
+    @Test
+    @DisplayName("Verify: a null package name, class name or feature list is rejected")
+    void rejectsNullArguments() {
+        // When & Then
+        assertThrows(NullPointerException.class,
+                () -> renderer.render(null, "Features", Collections.emptyList()));
+        assertThrows(NullPointerException.class,
+                () -> renderer.render("com.example", null, Collections.emptyList()));
+        assertThrows(NullPointerException.class,
+                () -> renderer.render("com.example", "Features", null));
+    }
+
+    @Test
     @DisplayName("Verify: a whitespace-only description renders no Javadoc at all")
     void rendersNoJavadocForBlankDescription() {
         // When
@@ -193,6 +218,22 @@ class SourceRendererTest {
     }
 
     @Test
+    @DisplayName("Verify: more features than one class can hold fail instead of producing source that cannot compile")
+    void rejectsMoreFeaturesThanOneClassCanHold() {
+        // Given
+        List<FeatureDefinition> features = new ArrayList<>();
+        for (int i = 0; i <= 5_000; i++) {
+            features.add(new FeatureDefinition("feature-" + i, "string", false));
+        }
+
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class,
+                () -> renderer.render("com.example", "Features", features));
+        assertTrue(e.getMessage().contains("5001"));
+        assertTrue(e.getMessage().contains("5000"));
+    }
+
+    @Test
     @DisplayName("Verify: a feature key mapping to the reserved constant name ALL fails generation")
     void rejectsFeatureKeyMappingToReservedAllConstant() {
         // When & Then
@@ -211,5 +252,26 @@ class SourceRendererTest {
                 new FeatureDefinition("my.feature", "boolean", false)));
         assertTrue(e.getMessage().contains("my-feature"));
         assertTrue(e.getMessage().contains("my.feature"));
+    }
+
+    @Test
+    @DisplayName("Verify: the same feature key given twice fails generation instead of producing a duplicate field")
+    void failsOnRepeatedFeatureKey() {
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class, () -> render(
+                new FeatureDefinition("theme", "string", false),
+                new FeatureDefinition("theme", "boolean", false)));
+        assertTrue(e.getMessage().contains("theme"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"TypedKey", "List", "ArrayList", "Collections", "Arrays", "JsonElement",
+            "String", "Boolean", "Double", "Deprecated"})
+    @DisplayName("Verify: a class name that clashes with a type used in the generated source is rejected, whatever the features")
+    void rejectsClassNameClashingWithUsedType(String className) {
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class,
+                () -> renderer.render("com.example", className, Collections.emptyList()));
+        assertTrue(e.getMessage().contains(className));
     }
 }

@@ -26,6 +26,17 @@ repositories {
     mavenCentral()
 }
 
+configurations {
+    // What the generated class is compiled against in tests. Kept apart from the module's own
+    // classpaths, so neither the generator nor its tests can start using the SDK.
+    generatedSourceClasspath {
+        canBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        }
+    }
+}
+
 dependencies {
     // https://mvnrepository.com/artifact/com.google.code.gson/gson
     implementation 'com.google.code.gson:gson:2.12.1'
@@ -35,6 +46,8 @@ dependencies {
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.8.2'
     testImplementation 'com.github.tomakehurst:wiremock-jre8:2.35.0'
+
+    generatedSourceClasspath project(':lib')
 }
 
 application {
@@ -74,4 +87,12 @@ tasks.withType(Jar).configureEach {
 
 tasks.named('test') {
     useJUnitPlatform()
+
+    def generatedSourceClasspath = configurations.generatedSourceClasspath
+    inputs.files(generatedSourceClasspath)
+            .withPropertyName('generatedSourceClasspath')
+            .withNormalizer(ClasspathNormalizer)
+    doFirst {
+        systemProperty 'generatedSourceClasspath', generatedSourceClasspath.asPath
+    }
 }

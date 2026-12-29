@@ -1,8 +1,9 @@
 package growthbook.codegen.constants;
 
-import java.nio.file.Path;
-
 import growthbook.codegen.CliOptions;
+
+import java.nio.file.Path;
+import java.util.Collection;
 
 /**
  * Every user-facing message of the tool in one place, so wording stays
@@ -75,6 +76,10 @@ public final class Messages {
         return "Invalid API host URL: " + apiHost;
     }
 
+    public static String invalidApiKey() {
+        return "The value of " + EnvVars.API_KEY + " contains characters that cannot be sent in an HTTP header.";
+    }
+
     public static String authenticationFailed(int httpCode) {
         return "Authentication failed (HTTP " + httpCode
                 + "). Check that " + EnvVars.API_KEY + " is valid and has read access to features.";
@@ -105,6 +110,10 @@ public final class Messages {
         return "Failed to parse GrowthBook API response: " + reason;
     }
 
+    public static String unexpectedFieldType(String field, String expected) {
+        return "Unexpected GrowthBook API response: '" + field + "' must be " + expected;
+    }
+
     public static String missingFeaturesArray() {
         return "Unexpected GrowthBook API response: missing 'features' array";
     }
@@ -129,6 +138,19 @@ public final class Messages {
 
     public static String emptyConstantName(String featureKey) {
         return "Feature key '" + featureKey + "' produces an empty constant name";
+    }
+
+    public static String repeatedFeatureKeys(Collection<String> featureKeys) {
+        return "Feature keys defined more than once: " + featureKeys;
+    }
+
+    public static String tooManyFeatures(int count, int maximum) {
+        return "Cannot generate " + count + " constants: a Java class can hold at most " + maximum
+                + " of them. Generate a class per project instead.";
+    }
+
+    public static String conflictingClassName(String className) {
+        return "Class name " + className + " conflicts with a type used in the generated source; choose another name";
     }
 
     public static String constantNameCollisions(String collisions) {

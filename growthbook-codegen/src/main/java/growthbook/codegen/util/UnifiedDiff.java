@@ -5,7 +5,8 @@ import java.util.List;
 
 /**
  * Minimal unified-diff renderer (LCS-based, three lines of context).
- * Pure string computation, used by the {@code --check} output handler to report drift.
+ * Pure string computation without state, so safe to call from several threads. Used by the
+ * {@code --check} output handler to report drift.
  */
 public final class UnifiedDiff {
 
@@ -22,6 +23,12 @@ public final class UnifiedDiff {
     }
 
     /**
+     * No argument may be null; the lists must not contain null and are not modified.
+     *
+     * @param fromLabel name of the old side in the {@code ---} header
+     * @param toLabel   name of the new side in the {@code +++} header
+     * @param from      lines of the old side, without line terminators
+     * @param to        lines of the new side, without line terminators
      * @return unified diff lines including the {@code ---}/{@code +++} header;
      *         only the header when the inputs are equal
      */

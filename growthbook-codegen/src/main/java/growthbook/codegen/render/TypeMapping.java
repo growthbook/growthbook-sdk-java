@@ -7,13 +7,16 @@ import java.util.Optional;
  * Maps a GrowthBook {@code valueType} to the Java type and {@code TypedKey}
  * factory invocation used in the generated source. Supporting a new value type
  * only requires a new enum constant — no other collaborator needs to change.
+ *
+ * <p>{@code json} maps to {@code JsonElement} because a JSON feature may hold an array as well as an
+ * object. Immutable, so safe to use from several threads.
  */
 public enum TypeMapping {
 
     BOOLEAN("boolean", "Boolean", "TypedKey.ofBoolean(%s)", null),
     STRING("string", "String", "TypedKey.ofString(%s)", null),
     NUMBER("number", "Double", "TypedKey.ofDouble(%s)", null),
-    JSON("json", "JsonObject", "TypedKey.of(%s, JsonObject.class)", "com.google.gson.JsonObject");
+    JSON("json", "JsonElement", "TypedKey.of(%s, JsonElement.class)", "com.google.gson.JsonElement");
 
     private final String valueType;
     private final String javaType;
@@ -28,7 +31,8 @@ public enum TypeMapping {
     }
 
     /**
-     * @return the mapping for the given GrowthBook value type, or empty when unsupported
+     * @param valueType GrowthBook value type, matched ignoring case and surrounding whitespace; may be null
+     * @return the mapping for the given GrowthBook value type, or empty when null or unsupported
      */
     public static Optional<TypeMapping> forValueType(String valueType) {
         if (valueType == null) {
@@ -52,6 +56,8 @@ public enum TypeMapping {
 
     /**
      * Renders the {@code TypedKey} factory call for the given feature key.
+     *
+     * @param featureKey must not be null
      */
     public String factoryInvocation(String featureKey) {
         return String.format(factoryTemplate, quote(featureKey));

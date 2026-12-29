@@ -109,4 +109,13 @@ class ConstantNameMapperTest {
         assertTrue(e.getMessage().contains("my.feature"));
         assertTrue(e.getMessage().contains("MY_FEATURE"));
     }
+
+    @Test
+    @DisplayName("Verify: a repeated key fails, naming the key once")
+    void failsOnRepeatedKey() {
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class,
+                () -> ConstantNameMapper.buildConstantNames(Arrays.asList("theme", "other", "theme", "theme")));
+        assertEquals("Feature keys defined more than once: [theme]", e.getMessage());
+    }
 }

@@ -2,14 +2,14 @@
 package com.example.flags;
 
 import growthbook.sdk.java.model.TypedKey;
-import com.google.gson.JsonObject;
+import com.google.gson.JsonElement;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 public final class Features {
 
-    public static final TypedKey<JsonObject> CFG = TypedKey.of("cfg", JsonObject.class);
+    public static final TypedKey<JsonElement> CFG = TypedKey.of("cfg", JsonElement.class);
     public static final TypedKey<Double> MAX_QTY = TypedKey.ofDouble("max-qty");
     public static final TypedKey<Boolean> NEW_HOME = TypedKey.ofBoolean("new-home");
     /** @deprecated archived in GrowthBook. */

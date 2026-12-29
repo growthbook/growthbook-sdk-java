@@ -13,11 +13,14 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.util.Collections;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class WriteToFileTest {
 
@@ -61,6 +64,47 @@ class WriteToFileTest {
         try (Stream<Path> files = Files.list(outputDir)) {
             assertEquals(1, files.count(), "only the generated file may remain in the directory");
         }
+    }
+
+    @Test
+    @DisplayName("Verify: the generated file gets the same default permissions as any other new file")
+    void writesFileWithDefaultPermissions() throws IOException {
+        // Given
+        assumeTrue(Files.getFileStore(outputDir).supportsFileAttributeView(PosixFileAttributeView.class));
+        Path ordinaryFile = Files.write(outputDir.resolve("Ordinary.java"), new byte[0]);
+        Path outputFile = outputDir.resolve("Features.java");
+
+        // When
+        new WriteToFile(printStream(new ByteArrayOutputStream()))
+                .handle(outputFile, new RenderResult(SOURCE, 0, Collections.<FeatureDefinition>emptyList()));
+
+        // Then
+        assertEquals(Files.getPosixFilePermissions(ordinaryFile), Files.getPosixFilePermissions(outputFile));
+    }
+
+    @Test
+    @DisplayName("Verify: when the target cannot be replaced, it stays intact and no temporary file is left behind")
+    void leavesTargetIntactWhenItCannotBeReplaced() throws IOException {
+        // Given: a non-empty directory in place of the target file
+        Path outputFile = Files.createDirectory(outputDir.resolve("Features.java"));
+        Path existing = Files.write(outputFile.resolve("kept.txt"), "kept".getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        // When & Then
+        assertThrows(IOException.class, () -> new WriteToFile(printStream(out))
+                .handle(outputFile, new RenderResult(SOURCE, 0, Collections.<FeatureDefinition>emptyList())));
+        assertEquals("kept", read(existing));
+        assertEquals("", text(out), "nothing may be reported as generated");
+        try (Stream<Path> files = Files.list(outputDir)) {
+            assertEquals(1, files.count(), "the temporary file must be removed");
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: a null output stream is rejected on construction")
+    void rejectsNullStream() {
+        // When & Then
+        assertThrows(NullPointerException.class, () -> new WriteToFile(null));
     }
 
     private static PrintStream printStream(ByteArrayOutputStream bytes) throws IOException {
