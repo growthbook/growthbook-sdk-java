@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * Maps feature keys (kebab/dot/slash-case) to SCREAMING_SNAKE_CASE Java constant names.
@@ -56,15 +58,23 @@ public final class ConstantNameMapper {
     }
 
     /**
-     * Maps each feature key to its constant name, failing if two keys map to the same name.
+     * Maps each feature key to its constant name, failing if a key is repeated or two keys map to
+     * the same name.
      *
      * @return map from feature key to constant name, in input order
-     * @throws CodegenException listing all colliding source keys if names are not unique
+     * @throws CodegenException listing the repeated keys, or all colliding source keys if names are
+     *                          not unique
      */
     public static Map<String, String> buildConstantNames(List<String> featureKeys) {
         Map<String, String> keyToName = new LinkedHashMap<>();
+        Set<String> repeatedKeys = new TreeSet<>();
         for (String key : featureKeys) {
-            keyToName.put(key, toConstantName(key));
+            if (keyToName.put(key, toConstantName(key)) != null) {
+                repeatedKeys.add(key);
+            }
+        }
+        if (!repeatedKeys.isEmpty()) {
+            throw new CodegenException(Messages.repeatedFeatureKeys(repeatedKeys));
         }
         failOnCollisions(keyToName);
         return keyToName;

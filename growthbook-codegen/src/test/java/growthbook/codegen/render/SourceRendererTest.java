@@ -5,6 +5,8 @@ import growthbook.codegen.TestResources;
 import growthbook.codegen.model.FeatureDefinition;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -211,5 +213,26 @@ class SourceRendererTest {
                 new FeatureDefinition("my.feature", "boolean", false)));
         assertTrue(e.getMessage().contains("my-feature"));
         assertTrue(e.getMessage().contains("my.feature"));
+    }
+
+    @Test
+    @DisplayName("Verify: the same feature key given twice fails generation instead of producing a duplicate field")
+    void failsOnRepeatedFeatureKey() {
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class, () -> render(
+                new FeatureDefinition("theme", "string", false),
+                new FeatureDefinition("theme", "boolean", false)));
+        assertTrue(e.getMessage().contains("theme"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"TypedKey", "List", "Collections", "Arrays", "JsonObject",
+            "String", "Boolean", "Double", "Deprecated"})
+    @DisplayName("Verify: a class name that clashes with a type used in the generated source is rejected, whatever the features")
+    void rejectsClassNameClashingWithUsedType(String className) {
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class,
+                () -> renderer.render("com.example", className, Collections.emptyList()));
+        assertTrue(e.getMessage().contains(className));
     }
 }

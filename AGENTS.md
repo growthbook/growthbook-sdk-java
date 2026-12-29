@@ -116,7 +116,7 @@ a future that never completes. Do not use a real timer or a gate with a deadline
 | --- | --- |
 | `lib` | third-party libraries only — no internal modules |
 | `growthbook-cache-*` | `api project(':lib')` + its cache provider |
-| `growthbook-codegen` | third-party libraries only — not `lib`; only the generated source references the SDK |
+| `growthbook-codegen` | third-party libraries only — not `lib`; only the generated source references the SDK, and a test compiles it against `lib` through a separate configuration |
 
 A new cache backend is a new module implementing `GbCacheManager`, never a change to `lib`.
 
