@@ -12,14 +12,21 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class CheckAgainstFileTest {
 
@@ -115,6 +122,80 @@ class CheckAgainstFileTest {
     }
 
     @Test
+    @DisplayName("Verify: a target in a directory that cannot be searched is an error, not a missing file")
+    void failsWhenDirectoryCannotBeSearched() throws IOException {
+        // Given
+        assumeTrue(Files.getFileStore(outputDir).supportsFileAttributeView(PosixFileAttributeView.class));
+        Path directory = Files.createDirectory(outputDir.resolve("locked"));
+        Path target = Files.write(directory.resolve("Features.java"), SOURCE.getBytes(StandardCharsets.UTF_8));
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rw-------"));
+        try {
+            assumeFalse(Files.isExecutable(directory), "root can search every directory");
+
+            // When & Then
+            assertThrows(AccessDeniedException.class, () -> check.handle(target, RESULT));
+            assertEquals("", text(err));
+        } finally {
+            Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    @Test
+    @DisplayName("Verify: the diff counts only real lines, without an extra one for the final newline")
+    void countsOnlyRealLines() throws IOException {
+        // Given
+        write(SOURCE.replace("Features", "OldFeatures"));
+
+        // When
+        check.handle(outputFile, RESULT);
+
+        // Then
+        assertEquals(Arrays.asList(
+                "@@ -1,4 +1,4 @@",
+                " package com.example.flags;",
+                " ",
+                "-public final class OldFeatures {",
+                "+public final class Features {",
+                " }"), reportedHunks());
+    }
+
+    @Test
+    @DisplayName("Verify: a missing final newline is drift and is marked in the diff")
+    void marksMissingFinalNewline() throws IOException {
+        // Given
+        write(SOURCE.substring(0, SOURCE.length() - 1));
+
+        // When
+        int exitCode = check.handle(outputFile, RESULT);
+
+        // Then
+        assertEquals(ExitCodes.DRIFT, exitCode);
+        assertEquals(Arrays.asList(
+                "@@ -1,4 +1,4 @@",
+                " package com.example.flags;",
+                " ",
+                " public final class Features {",
+                "-}",
+                "\\ No newline at end of file",
+                "+}"), reportedHunks());
+    }
+
+    @Test
+    @DisplayName("Verify: an empty file is reported as having no lines")
+    void reportsEmptyFileAsHavingNoLines() throws IOException {
+        // Given
+        write("");
+
+        // When
+        int exitCode = check.handle(outputFile, RESULT);
+
+        // Then
+        assertEquals(ExitCodes.DRIFT, exitCode);
+        assertEquals("@@ -0,0 +1,4 @@", reportedHunks().get(0));
+        assertEquals(5, reportedHunks().size());
+    }
+
+    @Test
     @DisplayName("Verify: null streams are rejected on construction")
     void rejectsNullStreams() {
         // Given
@@ -127,6 +208,17 @@ class CheckAgainstFileTest {
 
     private void write(String content) throws IOException {
         Files.write(outputFile, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The reported diff without the message and the file header above the first hunk. */
+    private List<String> reportedHunks() {
+        List<String> lines = Arrays.asList(text(err).split("\\R"));
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).startsWith("@@")) {
+                return lines.subList(i, lines.size());
+            }
+        }
+        return Collections.emptyList();
     }
 
     private static String text(ByteArrayOutputStream bytes) {
