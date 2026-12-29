@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.tools.DocumentationTool;
 import javax.tools.JavaCompiler;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.ToolProvider;
@@ -19,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Compiles rendered classes against the SDK, so a change in {@code TypedKey} or in the emitted
+ * Compiles rendered classes, and builds their Javadoc, against the SDK, so a change in {@code TypedKey} or in the emitted
  * imports, factory calls or types that breaks the generated code fails here. The SDK is only on the
  * compiler's classpath, passed by the build in the {@code generatedSourceClasspath} system property;
  * the tests themselves cannot use it.
@@ -27,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GeneratedSourceCompilationTest {
 
     @TempDir
-    Path classesDir;
+    Path outputDir;
 
     @Test
     @DisplayName("Verify: a class with every supported valueType, archived features and descriptions compiles")
@@ -56,16 +57,47 @@ class GeneratedSourceCompilationTest {
                 new FeatureDefinition("line\nbreak\ttab\u0001ctrl", "string", false, "Two\nlines")));
     }
 
-    private void assertCompiles(String className, List<FeatureDefinition> features) {
-        String source = new SourceRenderer().render("com.example.flags", className, features).getSource();
+    @Test
+    @DisplayName("Verify: Javadoc builds when descriptions contain text that looks like Javadoc tags or HTML")
+    void buildsJavadocWithTagLikeDescriptions() {
+        // Given
+        String source = render("Features", Arrays.asList(
+                new FeatureDefinition("block-tag", "string", false, "@owner checkout"),
+                new FeatureDefinition("inline-tag", "json", false, "Unfinished {@link"),
+                new FeatureDefinition("html", "number", false, "a < b && <unknown> */"),
+                new FeatureDefinition("archived", "boolean", true, "@deprecated")));
+        DocumentationTool javadoc = ToolProvider.getSystemDocumentationTool();
+        assertNotNull(javadoc, "a JDK is required, not a JRE");
+        StringWriter output = new StringWriter();
+
+        // When
+        boolean built = javadoc.getTask(output, null, null, null,
+                Arrays.asList("-quiet", "-d", outputDir.toString(), "-classpath", sdkClasspath()),
+                Collections.singletonList(new SourceFile("com/example/flags/Features.java", source)))
+                .call();
+
+        // Then
+        assertTrue(built, () -> output + "\n" + source);
+    }
+
+    private static String render(String className, List<FeatureDefinition> features) {
+        return new SourceRenderer().render("com.example.flags", className, features).getSource();
+    }
+
+    private static String sdkClasspath() {
         String classpath = System.getProperty("generatedSourceClasspath");
         assertNotNull(classpath, "run through Gradle: the build passes the SDK classpath to this test");
+        return classpath;
+    }
+
+    private void assertCompiles(String className, List<FeatureDefinition> features) {
+        String source = render(className, features);
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         assertNotNull(compiler, "a JDK is required, not a JRE");
 
         StringWriter output = new StringWriter();
         boolean compiled = compiler.getTask(output, null, null,
-                Arrays.asList("-proc:none", "-d", classesDir.toString(), "-classpath", classpath), null,
+                Arrays.asList("-proc:none", "-d", outputDir.toString(), "-classpath", sdkClasspath()), null,
                 Collections.singletonList(new SourceFile("com/example/flags/" + className + ".java", source)))
                 .call();
 

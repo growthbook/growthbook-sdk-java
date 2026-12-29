@@ -4,7 +4,7 @@ import java.util.Objects;
 
 /**
  * A single feature as reported by GrowthBook: the domain model of the generator.
- * Immutable; carries no transport-layer types.
+ * Immutable, so safe to share between threads; carries no transport-layer types.
  */
 public final class FeatureDefinition {
 
@@ -17,6 +17,12 @@ public final class FeatureDefinition {
         this(key, valueType, archived, null);
     }
 
+    /**
+     * @param key         feature key; must not be null
+     * @param valueType   value type as reported by GrowthBook; null when unknown
+     * @param archived    whether the feature is archived
+     * @param description free text; null when there is none
+     */
     public FeatureDefinition(String key, String valueType, boolean archived, String description) {
         this.key = Objects.requireNonNull(key, "feature key must not be null");
         this.valueType = valueType;
@@ -28,6 +34,9 @@ public final class FeatureDefinition {
         return key;
     }
 
+    /**
+     * @return the value type, or null when unknown
+     */
     public String getValueType() {
         return valueType;
     }
@@ -36,6 +45,9 @@ public final class FeatureDefinition {
         return archived;
     }
 
+    /**
+     * @return the description, or null when there is none
+     */
     public String getDescription() {
         return description;
     }

@@ -73,13 +73,13 @@ class SourceRendererTest {
     }
 
     @Test
-    @DisplayName("Verify: the JsonObject import is omitted when no json feature is present")
-    void omitsJsonObjectImportWithoutJsonFeatures() {
+    @DisplayName("Verify: the JsonElement import is omitted when no json feature is present")
+    void omitsJsonElementImportWithoutJsonFeatures() {
         // When
         String source = render(new FeatureDefinition("theme", "string", false)).getSource();
 
         // Then
-        assertFalse(source.contains("import com.google.gson.JsonObject;"));
+        assertFalse(source.contains("import com.google.gson.JsonElement;"));
     }
 
     @Test
@@ -141,6 +141,28 @@ class SourceRendererTest {
         // Then
         assertTrue(source.contains("/** Config stored in C:&#92;users&#92;shared */"));
         assertFalse(source.contains("C:\\users"), "a raw backslash before 'u' is an illegal unicode escape for javac");
+    }
+
+    @Test
+    @DisplayName("Verify: @ in descriptions is escaped so it cannot start a Javadoc block or inline tag")
+    void escapesJavadocTagsInDescriptions() {
+        // When
+        String source = render(new FeatureDefinition("theme", "string", false, "@owner see {@link")).getSource();
+
+        // Then
+        assertTrue(source.contains("/** &#64;owner see {&#64;link */"));
+    }
+
+    @Test
+    @DisplayName("Verify: a null package name, class name or feature list is rejected")
+    void rejectsNullArguments() {
+        // When & Then
+        assertThrows(NullPointerException.class,
+                () -> renderer.render(null, "Features", Collections.emptyList()));
+        assertThrows(NullPointerException.class,
+                () -> renderer.render("com.example", null, Collections.emptyList()));
+        assertThrows(NullPointerException.class,
+                () -> renderer.render("com.example", "Features", null));
     }
 
     @Test
@@ -226,7 +248,7 @@ class SourceRendererTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"TypedKey", "List", "Collections", "Arrays", "JsonObject",
+    @ValueSource(strings = {"TypedKey", "List", "Collections", "Arrays", "JsonElement",
             "String", "Boolean", "Double", "Deprecated"})
     @DisplayName("Verify: a class name that clashes with a type used in the generated source is rejected, whatever the features")
     void rejectsClassNameClashingWithUsedType(String className) {
