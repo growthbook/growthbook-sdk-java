@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -217,6 +218,22 @@ class SourceRendererTest {
     }
 
     @Test
+    @DisplayName("Verify: more features than one class can hold fail instead of producing source that cannot compile")
+    void rejectsMoreFeaturesThanOneClassCanHold() {
+        // Given
+        List<FeatureDefinition> features = new ArrayList<>();
+        for (int i = 0; i <= 5_000; i++) {
+            features.add(new FeatureDefinition("feature-" + i, "string", false));
+        }
+
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class,
+                () -> renderer.render("com.example", "Features", features));
+        assertTrue(e.getMessage().contains("5001"));
+        assertTrue(e.getMessage().contains("5000"));
+    }
+
+    @Test
     @DisplayName("Verify: a feature key mapping to the reserved constant name ALL fails generation")
     void rejectsFeatureKeyMappingToReservedAllConstant() {
         // When & Then
@@ -248,7 +265,7 @@ class SourceRendererTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"TypedKey", "List", "Collections", "Arrays", "JsonElement",
+    @ValueSource(strings = {"TypedKey", "List", "ArrayList", "Collections", "Arrays", "JsonElement",
             "String", "Boolean", "Double", "Deprecated"})
     @DisplayName("Verify: a class name that clashes with a type used in the generated source is rejected, whatever the features")
     void rejectsClassNameClashingWithUsedType(String className) {

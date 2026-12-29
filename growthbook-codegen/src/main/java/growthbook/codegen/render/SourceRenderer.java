@@ -28,13 +28,23 @@ import java.util.TreeSet;
 public final class SourceRenderer {
 
     /**
+     * Every constant is assigned in the static initializer, which the JVM limits to 65,535 bytes, and a
+     * json constant takes 12 of them. Java cannot spread the assignments over several methods.
+     */
+    private static final int MAX_CONSTANTS = 5_000;
+
+    /** Up to this many constants, {@code ALL} is a single expression; larger lists are filled in chunks. */
+    private static final int ALL_CHUNK_SIZE = 1_000;
+
+    /**
      * Simple names the generated source refers to. A generated class with one of these names would
      * shadow the type or clash with its import.
      */
     private static final Set<String> USED_TYPE_NAMES = usedTypeNames();
 
     private static Set<String> usedTypeNames() {
-        Set<String> names = new HashSet<>(Arrays.asList("TypedKey", "List", "Collections", "Arrays", "Deprecated"));
+        Set<String> names = new HashSet<>(Arrays.asList(
+                "TypedKey", "List", "ArrayList", "Collections", "Arrays", "Deprecated"));
         for (TypeMapping mapping : TypeMapping.values()) {
             names.add(mapping.getJavaType());
         }
@@ -53,7 +63,7 @@ public final class SourceRenderer {
      * @throws NullPointerException when an argument or a list element is null
      * @throws CodegenException when the class name conflicts with a type the generated source uses,
      *                          or feature keys are repeated or map to invalid, reserved or colliding
-     *                          constant names
+     *                          constant names, or there are more features than one class can hold
      */
     public RenderResult render(String packageName, String className, List<FeatureDefinition> features) {
         Objects.requireNonNull(packageName, "packageName must not be null");
@@ -69,6 +79,10 @@ public final class SourceRenderer {
         List<FeatureDefinition> skipped = new ArrayList<>();
         for (FeatureDefinition feature : sorted) {
             (TypeMapping.forValueType(feature.getValueType()).isPresent() ? renderable : skipped).add(feature);
+        }
+
+        if (renderable.size() > MAX_CONSTANTS) {
+            throw new CodegenException(Messages.tooManyFeatures(renderable.size(), MAX_CONSTANTS));
         }
 
         List<String> keys = new ArrayList<>(renderable.size());
@@ -115,7 +129,9 @@ public final class SourceRenderer {
         }
         imports.add("java.util.Collections");
         imports.add("java.util.List");
-        if (!constants.isEmpty()) {
+        if (constants.size() > ALL_CHUNK_SIZE) {
+            imports.add("java.util.ArrayList");
+        } else if (!constants.isEmpty()) {
             imports.add("java.util.Arrays");
         }
         return imports;
@@ -151,10 +167,36 @@ public final class SourceRenderer {
             source.append("    public static final List<TypedKey<?>> ALL = Collections.emptyList();\n");
             return;
         }
+        if (constants.size() > ALL_CHUNK_SIZE) {
+            appendChunkedAllList(source, constants);
+            return;
+        }
         source.append("    public static final List<TypedKey<?>> ALL = Collections.unmodifiableList(Arrays.<TypedKey<?>>asList(\n");
         for (int i = 0; i < constants.size(); i++) {
             source.append("            ").append(constants.get(i).constantName);
             source.append(i < constants.size() - 1 ? ",\n" : "));\n");
+        }
+    }
+
+    /** Keeps the code that fills {@code ALL} out of the static initializer, see {@link #MAX_CONSTANTS}. */
+    private static void appendChunkedAllList(StringBuilder source, List<FeatureConstant> constants) {
+        source.append("    public static final List<TypedKey<?>> ALL = allKeys();\n");
+        source.append("\n");
+        source.append("    private static List<TypedKey<?>> allKeys() {\n");
+        source.append("        List<TypedKey<?>> keys = new ArrayList<>(").append(constants.size()).append(");\n");
+        for (int start = 0; start < constants.size(); start += ALL_CHUNK_SIZE) {
+            source.append("        addKeysFrom").append(start).append("(keys);\n");
+        }
+        source.append("        return Collections.unmodifiableList(keys);\n");
+        source.append("    }\n");
+        for (int start = 0; start < constants.size(); start += ALL_CHUNK_SIZE) {
+            source.append("\n");
+            source.append("    private static void addKeysFrom").append(start).append("(List<TypedKey<?>> keys) {\n");
+            for (FeatureConstant constant
+                    : constants.subList(start, Math.min(start + ALL_CHUNK_SIZE, constants.size()))) {
+                source.append("        keys.add(").append(constant.constantName).append(");\n");
+            }
+            source.append("    }\n");
         }
     }
 
