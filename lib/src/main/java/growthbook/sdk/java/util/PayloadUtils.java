@@ -265,8 +265,12 @@ public final class PayloadUtils {
      * so a returned experiment keeps its targeting and {@code run(...)} still checks it. The payload
      * itself is not modified.
      *
+     * <p>An experiment that cannot be parsed is logged and left out. Any {@link RuntimeException} counts
+     * as a parse failure, because the deserializers of nested types such as {@code BucketRange} throw
+     * more than {@link JsonSyntaxException} on malformed input.
+     *
      * @param payload a decrypted payload; may be {@code null}
-     * @return an unmodifiable list of parsed experiments, empty when the payload carries none
+     * @return an unmodifiable list of the experiments that could be parsed, empty when there are none
      */
     public static List<Experiment<?>> extractExperiments(@Nullable JsonObject payload) {
         if (payload == null) {
@@ -285,7 +289,7 @@ public final class PayloadUtils {
                 if (experiment != null) {
                     experiments.add(experiment);
                 }
-            } catch (JsonSyntaxException e) {
+            } catch (RuntimeException e) {
                 log.warn("Skipping an experiment that could not be parsed for a read-only accessor.", e);
             }
         }
