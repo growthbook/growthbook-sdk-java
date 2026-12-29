@@ -131,6 +131,9 @@ Both methods invalidate the remote-eval response cache, so the next evaluation r
 Attribute mutations are thread-safe: concurrent evaluations always observe a fully-built snapshot,
 never a partially merged one.
 
+A single-user `GrowthBook` instance has the same pair: `setAttributes(json)` replaces the user's
+attributes and `updateAttributes(json)` merges into them with the rules above.
+
 > **Breaking change:** `Options.getGlobalAttributes()` returns a copy, and the `JsonObject` passed
 > to `Options.builder().globalAttributes(...)` is copied on build. Changing either object afterwards
 > no longer affects evaluation. Use `setGlobalAttributes` / `updateGlobalAttributes` instead:

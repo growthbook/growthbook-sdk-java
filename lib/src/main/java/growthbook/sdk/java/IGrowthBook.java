@@ -1,5 +1,6 @@
 package growthbook.sdk.java;
 
+import com.google.gson.JsonObject;
 import growthbook.sdk.java.callback.ExperimentRunCallback;
 import growthbook.sdk.java.model.Experiment;
 import growthbook.sdk.java.model.ExperimentResult;
@@ -39,6 +40,23 @@ interface IGrowthBook {
      * @param attributesJsonString user attributes JSON
      */
     void setAttributes(String attributesJsonString);
+
+    /**
+     * Shallow-merges the supplied attributes into the current user attributes: new keys are added,
+     * existing keys are overwritten, other keys are kept, and a key whose value is JSON {@code null}
+     * is removed. {@link #setAttributes(String)} replaces the whole set instead.
+     *
+     * @param attributesJsonString JSON object string of attributes to merge in; {@code null},
+     *                             malformed or empty input changes nothing
+     */
+    void updateAttributes(@Nullable String attributesJsonString);
+
+    /**
+     * {@link JsonObject} overload of {@link #updateAttributes(String)}.
+     *
+     * @param attributes attributes to merge in; not modified. {@code null} or empty changes nothing
+     */
+    void updateAttributes(@Nullable JsonObject attributes);
 
     /**
      * Setting your own implementation of StickyBucketService interface

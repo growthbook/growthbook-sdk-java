@@ -1,6 +1,5 @@
 package growthbook.sdk.java.multiusermode.configurations;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import growthbook.sdk.java.callback.FeatureRefreshCallback;
 import growthbook.sdk.java.model.Experiment;
@@ -794,18 +793,8 @@ public class Options {
         // Copy the input once so the merge never reads a caller-owned object that may change
         // while updateAndGet retries.
         JsonObject changes = attributes.deepCopy();
-        this.attributes.updateAndGet(current -> {
-            JsonObject merged = current.parsed.deepCopy();
-            for (Map.Entry<String, JsonElement> entry : changes.entrySet()) {
-                JsonElement value = entry.getValue();
-                if (value == null || value.isJsonNull()) {
-                    merged.remove(entry.getKey());
-                } else {
-                    merged.add(entry.getKey(), value);
-                }
-            }
-            return AttributesSnapshot.of(merged);
-        });
+        this.attributes.updateAndGet(current ->
+                AttributesSnapshot.of(TransformationUtil.mergeAttributes(current.parsed, changes)));
         return true;
     }
 
