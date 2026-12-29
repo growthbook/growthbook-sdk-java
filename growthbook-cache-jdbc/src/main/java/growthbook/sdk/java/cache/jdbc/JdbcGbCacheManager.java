@@ -80,20 +80,8 @@ public final class JdbcGbCacheManager implements GbCacheManager {
 
     @Override
     public void saveContent(String key, String data) {
-        withConnection("Failed to save GrowthBook feature cache entry for key: " + key, connection -> {
-            boolean previousAutoCommit = connection.getAutoCommit();
-            connection.setAutoCommit(false);
-            try {
-                upsert(connection, key, data);
-                connection.commit();
-            } catch (SQLException e) {
-                connection.rollback();
-                throw e;
-            } finally {
-                connection.setAutoCommit(previousAutoCommit);
-            }
-            return null;
-        });
+        inTransaction("Failed to save GrowthBook feature cache entry for key: " + key,
+                connection -> upsert(connection, key, data));
     }
 
     /**
@@ -149,21 +137,19 @@ public final class JdbcGbCacheManager implements GbCacheManager {
 
     @Override
     public void clearCache() {
-        withConnection("Failed to clear GrowthBook feature cache", connection -> {
+        inTransaction("Failed to clear GrowthBook feature cache", connection -> {
             try (PreparedStatement statement = connection.prepareStatement(deleteSql)) {
                 statement.executeUpdate();
             }
-            return null;
         });
     }
 
     private void createTable(String table, JdbcDialect dialect) {
         String ddl = String.format(CREATE_TABLE, table, dialect.contentColumnType());
-        withConnection("Failed to create GrowthBook feature cache table: " + table, connection -> {
+        inTransaction("Failed to create GrowthBook feature cache table: " + table, connection -> {
             try (Statement statement = connection.createStatement()) {
                 statement.executeUpdate(ddl);
             }
-            return null;
         });
     }
 
@@ -184,6 +170,29 @@ public final class JdbcGbCacheManager implements GbCacheManager {
     }
 
     /**
+     * Runs {@code action} in a transaction that is committed before the connection is returned, or
+     * rolled back if it fails. The explicit commit matters for pools that hand out connections with
+     * auto-commit disabled and discard uncommitted work on return. The connection's auto-commit mode
+     * is restored afterwards.
+     */
+    private void inTransaction(String errorMessage, TransactionCallback action) {
+        withConnection(errorMessage, connection -> {
+            boolean previousAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                action.run(connection);
+                connection.commit();
+            } catch (SQLException e) {
+                connection.rollback();
+                throw e;
+            } finally {
+                connection.setAutoCommit(previousAutoCommit);
+            }
+            return null;
+        });
+    }
+
+    /**
      * Borrows a pooled connection, runs {@code action}, and guarantees the connection is returned.
      * Any {@link SQLException} is wrapped as a {@link FeatureCacheException} with {@code errorMessage}.
      */
@@ -198,6 +207,11 @@ public final class JdbcGbCacheManager implements GbCacheManager {
     @FunctionalInterface
     private interface ConnectionCallback<T> {
         T run(Connection connection) throws SQLException;
+    }
+
+    @FunctionalInterface
+    private interface TransactionCallback {
+        void run(Connection connection) throws SQLException;
     }
 
     @FunctionalInterface
