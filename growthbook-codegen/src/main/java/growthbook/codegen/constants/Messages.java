@@ -1,5 +1,6 @@
 package growthbook.codegen.constants;
 
+import java.nio.file.Path;
 import java.util.Collection;
 
 /**
@@ -81,5 +82,31 @@ public final class Messages {
 
     public static String constantNameCollisions(String collisions) {
         return "Constant name collisions after transformation: " + collisions;
+    }
+
+    public static String generated(Path outputFile, int constantCount, int skippedCount) {
+        return "Generated " + outputFile + ": " + constantCount + " constants, " + skippedCount + " features skipped.";
+    }
+
+    public static String upToDate(Path outputFile) {
+        return outputFile + " is up to date.";
+    }
+
+    public static String checkFailedFileMissing(Path outputFile) {
+        return "Check failed: " + outputFile + " does not exist."
+                + " Run growthbook-codegen without --check to generate it.";
+    }
+
+    public static String checkFailedOutOfDate(Path outputFile) {
+        return "Check failed: " + outputFile + " is out of date."
+                + " Re-run growthbook-codegen to regenerate it.";
+    }
+
+    public static String diffCurrentLabel(Path outputFile) {
+        return outputFile + " (current)";
+    }
+
+    public static String diffGeneratedLabel() {
+        return "generated";
     }
 }
