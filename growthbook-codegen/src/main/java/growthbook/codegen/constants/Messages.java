@@ -12,6 +12,10 @@ public final class Messages {
     private Messages() {
     }
 
+    public static String invalidApiKey() {
+        return "The value of " + EnvVars.API_KEY + " contains characters that cannot be sent in an HTTP header.";
+    }
+
     public static String authenticationFailed(int httpCode) {
         return "Authentication failed (HTTP " + httpCode
                 + "). Check that " + EnvVars.API_KEY + " is valid and has read access to features.";

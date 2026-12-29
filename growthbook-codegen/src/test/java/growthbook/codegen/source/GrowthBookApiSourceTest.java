@@ -138,6 +138,34 @@ class GrowthBookApiSourceTest {
     }
 
     @Test
+    @DisplayName("Verify: whitespace around the token, such as a trailing newline from a secret, is ignored")
+    void ignoresWhitespaceAroundToken() {
+        // Given
+        respondInSequence(okJson("{\"features\":[],\"hasMore\":false}"));
+
+        // When
+        new GrowthBookApiSource(apiHost(), " " + API_KEY + "\n", null, sleeper).fetchFeatures();
+
+        // Then
+        server.verify(1, getRequestedFor(urlPathEqualTo(FEATURES_PATH))
+                .withHeader("Authorization", equalTo("Bearer " + API_KEY)));
+    }
+
+    @Test
+    @DisplayName("Verify: a token that cannot be sent as a header fails clearly, without a request or the token in the message")
+    void rejectsTokenWithInvalidCharacters() {
+        // Given
+        String invalidToken = "test-token\n-123";
+        GrowthBookApiSource source = new GrowthBookApiSource(apiHost(), invalidToken, null, sleeper);
+
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class, source::fetchFeatures);
+        assertTrue(e.getMessage().contains("GROWTHBOOK_API_KEY"));
+        assertFalse(e.getMessage().contains("test-token"), "token must never appear in error messages");
+        assertEquals(0, requestCount());
+    }
+
+    @Test
     @DisplayName("Verify: persistent HTTP 500 fails clearly after exhausting all retry attempts")
     void failsClearlyOnServerErrorAfterExhaustingRetries() {
         // Given

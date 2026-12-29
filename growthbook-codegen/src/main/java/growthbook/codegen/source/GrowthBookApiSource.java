@@ -46,7 +46,7 @@ public final class GrowthBookApiSource implements FeatureDefinitionSource {
     /**
      * @param apiHost base URL of the GrowthBook API, e.g. {@code https://api.growthbook.io};
      *                already parsed and validated by the caller
-     * @param apiKey  secret API token, sent as a Bearer token
+     * @param apiKey  secret API token, sent as a Bearer token; surrounding whitespace is ignored
      * @param project optional GrowthBook project id filter, may be null
      */
     public GrowthBookApiSource(HttpUrl apiHost, String apiKey, String project) {
@@ -59,7 +59,7 @@ public final class GrowthBookApiSource implements FeatureDefinitionSource {
      */
     public GrowthBookApiSource(HttpUrl apiHost, String apiKey, String project, Sleeper sleeper) {
         this.apiHost = apiHost;
-        this.apiKey = apiKey;
+        this.apiKey = apiKey.trim();
         this.project = project;
         this.sleeper = sleeper;
         this.client = new OkHttpClient.Builder()
@@ -93,10 +93,7 @@ public final class GrowthBookApiSource implements FeatureDefinitionSource {
 
     private FeaturePage fetchPage(int offset) {
         HttpUrl url = buildPageUrl(offset);
-        Request request = new Request.Builder()
-                .url(url)
-                .header("Authorization", "Bearer " + apiKey)
-                .build();
+        Request request = authorizedRequest(url);
         for (int attempt = 1; ; attempt++) {
             long retryDelayMs;
             try (Response response = client.newCall(request).execute()) {
@@ -125,6 +122,17 @@ public final class GrowthBookApiSource implements FeatureDefinitionSource {
                 retryDelayMs = retryDelayMs(attempt, null);
             }
             sleep(retryDelayMs);
+        }
+    }
+
+    private Request authorizedRequest(HttpUrl url) {
+        try {
+            return new Request.Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer " + apiKey)
+                    .build();
+        } catch (IllegalArgumentException e) {
+            throw new CodegenException(Messages.invalidApiKey());
         }
     }
 
