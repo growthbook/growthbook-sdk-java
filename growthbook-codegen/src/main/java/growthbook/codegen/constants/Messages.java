@@ -1,5 +1,8 @@
 package growthbook.codegen.constants;
 
+import growthbook.codegen.CliOptions;
+
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collection;
 
@@ -11,6 +14,75 @@ import java.util.Collection;
 public final class Messages {
 
     private Messages() {
+    }
+
+    public static String error(String reason) {
+        return "Error: " + reason;
+    }
+
+    public static String usage() {
+        return "Usage: growthbook-codegen " + CliOptions.OPTION_PACKAGE + " <name> "
+                + CliOptions.OPTION_OUTPUT + " <src-dir> [options]\n"
+                + "\n"
+                + "Options:\n"
+                + "  " + CliOptions.OPTION_API_HOST + " <url>     GrowthBook API host (default: " + CliOptions.DEFAULT_API_HOST + ")\n"
+                + "  " + CliOptions.OPTION_PROJECT + " <id>       Restrict to a GrowthBook project\n"
+                + "  " + CliOptions.OPTION_PACKAGE + " <name>     Package of the generated class (required)\n"
+                + "  " + CliOptions.OPTION_CLASS_NAME + " <name>  Name of the generated class (default: " + CliOptions.DEFAULT_CLASS_NAME + ")\n"
+                + "  " + CliOptions.OPTION_OUTPUT + " <dir>       Source directory to write into, e.g. src/main/java (required)\n"
+                + "  " + CliOptions.OPTION_CHECK + "              Compare the generated content with the existing file instead of\n"
+                + "                       writing; exits with code 1 and prints a diff if they differ\n"
+                + "  " + CliOptions.OPTION_FAIL_ON_SKIPPED + "    Exit with an error when any feature is skipped due to an\n"
+                + "                       unsupported valueType\n"
+                + "  " + CliOptions.OPTION_HELP + "               Print this help and exit\n"
+                + "  " + CliOptions.OPTION_VERSION + "            Print the version and exit\n"
+                + "\n"
+                + "Option values may be given as '--option value' or '--option=value'.\n"
+                + "The API token is read from the " + EnvVars.API_KEY + " environment variable.";
+    }
+
+    public static String version(String version) {
+        return "growthbook-codegen " + version;
+    }
+
+    public static String insecureApiHost(String apiHost) {
+        return "Warning: " + apiHost + " uses plain HTTP; the API token would be sent unencrypted. Use HTTPS.";
+    }
+
+    public static String envVarNotSet(String envVar) {
+        return "the " + envVar + " environment variable is not set.";
+    }
+
+    public static String unknownArgument(String argument) {
+        return "Unknown argument: " + argument;
+    }
+
+    public static String missingValueForArgument(String argument) {
+        return "Missing value for " + argument;
+    }
+
+    public static String requiredOptionMissing(String option) {
+        return option + " is required";
+    }
+
+    public static String invalidPackageName(String packageName) {
+        return "Invalid package name: " + packageName;
+    }
+
+    public static String invalidClassName(String className) {
+        return "Invalid class name: " + className;
+    }
+
+    public static String invalidOutputDirectory(String output) {
+        return "Invalid output directory: " + output;
+    }
+
+    public static String fileAccessFailed(Path file, IOException cause) {
+        return "Cannot read or write " + file + ": " + cause;
+    }
+
+    public static String invalidApiHost(String apiHost) {
+        return "Invalid API host URL: " + apiHost;
     }
 
     public static String invalidApiKey() {
@@ -57,6 +129,16 @@ public final class Messages {
 
     public static String paginationStuck(int offset) {
         return "GrowthBook API pagination did not advance past offset " + offset;
+    }
+
+    // --- rendering ---
+
+    public static String skippingUnsupportedFeature(String featureKey, String valueType) {
+        return "Warning: skipping feature '" + featureKey + "' with unsupported valueType '" + valueType + "'";
+    }
+
+    public static String skippedFeaturesNotAllowed(int skippedCount) {
+        return skippedCount + " feature(s) were skipped and " + CliOptions.OPTION_FAIL_ON_SKIPPED + " is set";
     }
 
     public static String reservedConstantName(String featureKey) {

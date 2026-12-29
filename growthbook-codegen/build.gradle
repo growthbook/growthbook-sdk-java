@@ -1,5 +1,6 @@
 plugins {
     id 'java'
+    id 'application'
 }
 
 sourceCompatibility = JavaVersion.VERSION_1_8
@@ -47,6 +48,42 @@ dependencies {
     testImplementation 'com.github.tomakehurst:wiremock-jre8:2.35.0'
 
     generatedSourceClasspath project(':lib')
+}
+
+application {
+    mainClass = 'growthbook.codegen.Cli'
+}
+
+// Relative paths such as `--output src/main/java` resolve against the repository root, where
+// `./gradlew` is called, and not against this module's directory.
+tasks.named('run') {
+    workingDir = rootProject.projectDir
+}
+
+// The plain jar holds only this module's classes; Gson and OkHttp are not bundled into it.
+// Use `fatJar` for the runnable artifact.
+jar {
+    manifest {
+        attributes 'Implementation-Title': 'growthbook-codegen',
+                'Implementation-Version': project.version
+    }
+}
+
+// Self-contained runnable jar: ./gradlew :growthbook-codegen:fatJar
+// → build/libs/growthbook-codegen-<version>-all.jar
+tasks.register('fatJar', Jar) {
+    archiveClassifier = 'all'
+    manifest {
+        attributes 'Main-Class': 'growthbook.codegen.Cli',
+                'Implementation-Title': 'growthbook-codegen',
+                'Implementation-Version': project.version
+    }
+    from sourceSets.main.output
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
 tasks.withType(Jar).configureEach {
