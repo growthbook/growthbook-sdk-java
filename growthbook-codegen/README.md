@@ -6,7 +6,9 @@ Hand-written string keys fail silently when they drift from GrowthBook — gener
 turn that drift into a compile error (or a CI failure via `--check`).
 
 This module does **not** depend on the SDK — it only emits source text. The generated file is
-what depends on `growthbook-sdk-java` (for `growthbook.sdk.java.model.TypedKey`).
+what depends on `growthbook-sdk-java` (for `growthbook.sdk.java.model.TypedKey`). If any feature has
+the `json` type, the file also uses Gson's `JsonElement`. The SDK does not expose Gson to your compile
+classpath, so add `com.google.code.gson:gson` to your project yourself.
 
 ## Usage
 
@@ -16,11 +18,19 @@ as a CLI argument, logged, or embedded in the generated file. Use a token with r
 ```bash
 export GROWTHBOOK_API_KEY=...   # from your secrets manager, never hardcoded
 
-# Via Gradle
-./gradlew :growthbook-codegen:run --args="--package com.example.flags --output src/main/java"
-
-# Or via the self-contained jar (./gradlew :growthbook-codegen:fatJar → build/libs/growthbook-codegen-<version>-all.jar)
 java -jar growthbook-codegen-<version>-all.jar --package com.example.flags --output src/main/java
+```
+
+The jar is not published yet. Build it from a checkout of this repository:
+
+```bash
+./gradlew :growthbook-codegen:fatJar   # → growthbook-codegen/build/libs/growthbook-codegen-<version>-all.jar
+```
+
+Inside this repository the tool also runs through Gradle. Relative paths start at the repository root:
+
+```bash
+./gradlew :growthbook-codegen:run --args="--package com.example.flags --output path/to/src/main/java"
 ```
 
 ### Options
@@ -37,9 +47,10 @@ java -jar growthbook-codegen-<version>-all.jar --package com.example.flags --out
 | `--help` | no | — | Print usage and exit |
 | `--version` | no | — | Print the version and exit |
 
-Option values may be given as `--option value` or `--option=value`.
+Option values may be given as `--option value` or `--option=value`. A blank value is an error, so an
+unset variable in a CI script does not silently change what is generated.
 
-Exit codes: `0` success / check passed, `1` check failed, `2` configuration, network, or generation error.
+Exit codes: `0` success / check passed, `1` check failed, `2` configuration, network, file access, or generation error.
 
 ### Generation rules
 
@@ -48,7 +59,8 @@ Exit codes: `0` success / check passed, `1` check failed, `2` configuration, net
   names starting with a digit get an `F_` prefix. If two keys map to the same constant name,
   generation fails and lists the colliding keys.
 - `valueType` mapping: `boolean` → `TypedKey.ofBoolean`, `string` → `TypedKey.ofString`,
-  `number` → `TypedKey.ofDouble`, `json` → `TypedKey.of(key, JsonObject.class)`.
+  `number` → `TypedKey.ofDouble`, `json` → `TypedKey.of(key, JsonElement.class)` (a JSON feature may
+  hold an array as well as an object).
   Features with any other `valueType` are skipped with a warning on stderr.
 - Archived features are generated with `@Deprecated` rather than removed, so existing code keeps
   compiling and shows up as a warning instead.
@@ -56,11 +68,14 @@ Exit codes: `0` success / check passed, `1` check failed, `2` configuration, net
   generated file always compiles).
 - The class also exposes `ALL` — an unmodifiable list of every generated key — for startup
   validation or diagnostics. A feature key that would map to the constant name `ALL` fails generation.
+- The class name must not clash with a type the generated code uses, such as `List` or `TypedKey`.
+- One class holds at most 5,000 features, a limit of the JVM class format. For more, generate one class
+  per project with `--project` and `--class-name`.
 
 ### Network behavior
 
 - Transient API failures (HTTP 429, 5xx, I/O errors) are retried with exponential backoff,
-  honoring `Retry-After` — 3 attempts in total.
+  honoring `Retry-After` — 3 attempts in total for each page of results.
 - Redirects are **not** followed: the Bearer token must never be re-sent to a host other than the
   configured `--api-host`. A redirect response is reported as a configuration error.
 - A plain-`http://` API host (other than localhost) prints a warning — the token would travel unencrypted.
@@ -72,14 +87,14 @@ Exit codes: `0` success / check passed, `1` check failed, `2` configuration, net
 package com.example.flags;
 
 import growthbook.sdk.java.model.TypedKey;
-import com.google.gson.JsonObject;
+import com.google.gson.JsonElement;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 public final class Features {
 
-    public static final TypedKey<JsonObject> CFG = TypedKey.of("cfg", JsonObject.class);
+    public static final TypedKey<JsonElement> CFG = TypedKey.of("cfg", JsonElement.class);
     public static final TypedKey<Double> MAX_QTY = TypedKey.ofDouble("max-qty");
     public static final TypedKey<Boolean> NEW_HOME = TypedKey.ofBoolean("new-home");
     /** Active color theme. */
@@ -113,18 +128,27 @@ jobs:
   verify-feature-constants:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: growthbook/growthbook-sdk-java
+          ref: <release tag or commit>   # pin it, so a tool update cannot fail your build
+          path: growthbook-sdk-java
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
+      - name: Build the generator
+        working-directory: growthbook-sdk-java
+        run: ./gradlew :growthbook-codegen:fatJar
       - name: Verify feature constants are up to date
         env:
           GROWTHBOOK_API_KEY: ${{ secrets.GROWTHBOOK_API_KEY }}
         run: >-
-          ./gradlew :growthbook-codegen:run --args="--check
+          java -jar growthbook-sdk-java/growthbook-codegen/build/libs/growthbook-codegen-*-all.jar
+          --check
           --package com.example.flags
-          --output my-service/src/main/java"
+          --output src/main/java
 ```
 
 If the check fails, regenerate locally (same command without `--check`) and commit the result.

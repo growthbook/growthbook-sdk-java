@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -27,6 +29,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -484,6 +487,89 @@ class CliEndToEndTest {
         assertEquals(ExitCodes.ERROR, result.exitCode);
         assertTrue(result.err.contains("Invalid API host"));
         assertEquals(0, requestCount(), "no request may be sent for an invalid host");
+    }
+
+    @Test
+    @DisplayName("Verify: a target that cannot be written is reported with the file and the reason, without a stack trace")
+    void reportsWhyTheTargetCannotBeWritten() throws Exception {
+        // Given: a regular file where the package directory has to be
+        respondWithBothPages();
+        Files.write(outputDir.resolve("com"), new byte[0]);
+
+        // When
+        RunResult result = runCli(defaultArgs());
+
+        // Then
+        assertEquals(ExitCodes.ERROR, result.exitCode);
+        assertTrue(result.err.contains("Cannot read or write " + generatedFile()), result.err);
+        assertTrue(result.err.contains("Exception"), "expected the reason, not only a path: " + result.err);
+        assertFalse(result.err.contains("\tat "), "no stack trace expected");
+    }
+
+    @Test
+    @DisplayName("Verify: an --output that is not a valid path fails before any network call")
+    void rejectsInvalidOutputPath() {
+        // When
+        RunResult result = runCli("--api-host", apiHost(), "--package", "com.example.flags", "--output", "bad\0path");
+
+        // Then
+        assertEquals(ExitCodes.ERROR, result.exitCode);
+        assertTrue(result.err.contains("Invalid output directory"), result.err);
+        assertEquals(0, requestCount());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"--project=", "--output= ", "--class-name=", "--api-host="})
+    @DisplayName("Verify: a blank value, such as from an unset CI variable, is rejected with the option named")
+    void rejectsBlankOptionValue(String argument) {
+        // When
+        RunResult result = runCli(defaultArgs(argument));
+
+        // Then
+        assertEquals(ExitCodes.ERROR, result.exitCode);
+        assertTrue(result.err.contains("Missing value for " + argument.substring(0, argument.indexOf('='))), result.err);
+        assertEquals(0, requestCount());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"_", "var", "yield", "record", "sealed", "permits"})
+    @DisplayName("Verify: a class name that newer Java versions do not allow is rejected")
+    void rejectsClassNameNotAllowedInNewerJava(String className) {
+        // When
+        RunResult result = runCli(defaultArgs("--class-name", className));
+
+        // Then
+        assertEquals(ExitCodes.ERROR, result.exitCode);
+        assertTrue(result.err.contains("Invalid class name: " + className), result.err);
+        assertEquals(0, requestCount());
+    }
+
+    @Test
+    @DisplayName("Verify: a class name that clashes with a type used in the generated source is one clear error line")
+    void reportsClashingClassName() {
+        // Given
+        respondWithBothPages();
+
+        // When
+        RunResult result = runCli(defaultArgs("--class-name", "List"));
+
+        // Then
+        assertEquals(ExitCodes.ERROR, result.exitCode);
+        assertTrue(result.err.contains("Class name List conflicts"), result.err);
+        assertFalse(result.err.contains("\tat "), "no stack trace expected");
+    }
+
+    @Test
+    @DisplayName("Verify: null constructor arguments are rejected")
+    void rejectsNullConstructorArguments() {
+        // Given
+        PrintStream stream = new PrintStream(new ByteArrayOutputStream());
+        Map<String, String> env = Collections.emptyMap();
+
+        // When & Then
+        assertThrows(NullPointerException.class, () -> new Cli(null, stream, stream));
+        assertThrows(NullPointerException.class, () -> new Cli(env, null, stream));
+        assertThrows(NullPointerException.class, () -> new Cli(env, stream, null));
     }
 
     private static final class RunResult {

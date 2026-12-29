@@ -2,6 +2,7 @@ package growthbook.codegen.constants;
 
 import growthbook.codegen.CliOptions;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collection;
 
@@ -70,6 +71,14 @@ public final class Messages {
 
     public static String invalidClassName(String className) {
         return "Invalid class name: " + className;
+    }
+
+    public static String invalidOutputDirectory(String output) {
+        return "Invalid output directory: " + output;
+    }
+
+    public static String fileAccessFailed(Path file, IOException cause) {
+        return "Cannot read or write " + file + ": " + cause;
     }
 
     public static String invalidApiHost(String apiHost) {

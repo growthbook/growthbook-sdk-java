@@ -54,6 +54,12 @@ application {
     mainClass = 'growthbook.codegen.Cli'
 }
 
+// Relative paths such as `--output src/main/java` resolve against the repository root, where
+// `./gradlew` is called, and not against this module's directory.
+tasks.named('run') {
+    workingDir = rootProject.projectDir
+}
+
 // The plain jar holds only this module's classes; Gson and OkHttp are not bundled into it.
 // Use `fatJar` for the runnable artifact.
 jar {

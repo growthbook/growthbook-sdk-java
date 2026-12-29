@@ -18,12 +18,15 @@ import okhttp3.HttpUrl;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Composition root: parses arguments, wires the pipeline
  * (source → renderer → output handler) and translates failures to exit codes.
  * Holds no business logic. Talks to the user via stdout/stderr by design —
  * this is a CLI, not a library.
+ *
+ * <p>Meant for one run on one thread; keeps no state between runs.
  */
 public final class Cli {
 
@@ -32,16 +35,21 @@ public final class Cli {
     private final PrintStream err;
     private final Sleeper sleeper;
 
+    /**
+     * @param environment environment variables to read the API token from; must not be null
+     * @param out         receives results; must not be null
+     * @param err         receives warnings, errors and the drift report; must not be null
+     */
     public Cli(Map<String, String> environment, PrintStream out, PrintStream err) {
         this(environment, out, err, Sleeper.SYSTEM);
     }
 
     /** Wiring constructor: tests inject a no-op {@link Sleeper} so retries take no real time. */
     Cli(Map<String, String> environment, PrintStream out, PrintStream err, Sleeper sleeper) {
-        this.environment = environment;
-        this.out = out;
-        this.err = err;
-        this.sleeper = sleeper;
+        this.environment = Objects.requireNonNull(environment, "environment must not be null");
+        this.out = Objects.requireNonNull(out, "out must not be null");
+        this.err = Objects.requireNonNull(err, "err must not be null");
+        this.sleeper = Objects.requireNonNull(sleeper, "sleeper must not be null");
     }
 
     public static void main(String[] args) {
@@ -51,6 +59,12 @@ public final class Cli {
         }
     }
 
+    /**
+     * Runs the generator. Failures are printed to {@code err}, never thrown.
+     *
+     * @param args command-line arguments; must not be null
+     * @return the process exit code, see {@link ExitCodes}
+     */
     public int run(String[] args) {
         CliOptions options;
         try {
@@ -90,8 +104,10 @@ public final class Cli {
                     ? new CheckAgainstFile(out, err)
                     : new WriteToFile(out);
             return generate(source, outputHandler, options);
-        } catch (CodegenException | IOException e) {
+        } catch (CodegenException e) {
             return error(e.getMessage());
+        } catch (IOException e) {
+            return error(Messages.fileAccessFailed(options.resolveOutputFile(), e));
         }
     }
 

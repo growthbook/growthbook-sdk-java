@@ -1,5 +1,6 @@
 package growthbook.codegen;
 
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -15,7 +16,7 @@ import growthbook.codegen.constants.Messages;
 import growthbook.codegen.exception.CodegenException;
 
 /**
- * Parsed command-line options for the generator.
+ * Parsed command-line options for the generator. Immutable, so safe to share between threads.
  */
 public final class CliOptions {
 
@@ -34,14 +35,18 @@ public final class CliOptions {
 
     private static final Pattern JAVA_IDENTIFIER = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
 
-    /** Java 8 keywords plus the {@code true}/{@code false}/{@code null} literals — identifier-shaped but not usable as identifiers. */
+    /** Java keywords, including {@code _} from Java 9, plus the {@code true}/{@code false}/{@code null} literals — identifier-shaped but not usable as identifiers. */
     private static final Set<String> RESERVED_WORDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
+            "_", "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
             "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
             "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
             "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp",
             "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void",
             "volatile", "while", "true", "false", "null")));
+
+    /** Names that Java versions after 8 do not allow for a class; a generated class must compile there too. */
+    private static final Set<String> RESTRICTED_CLASS_NAMES = Collections.unmodifiableSet(new HashSet<>(
+            Arrays.asList("var", "yield", "record", "sealed", "permits")));
 
     private final String apiHost;
     private final String project;
@@ -65,6 +70,11 @@ public final class CliOptions {
         this.version = parsed.version;
     }
 
+    /**
+     * @param args command-line arguments; neither the array nor its elements may be null
+     * @return the validated options; with {@code --help} or {@code --version} the others may be unset
+     * @throws CodegenException when an argument is unknown, incomplete or invalid
+     */
     public static CliOptions parse(String[] args) {
         ParsedArgs parsed = new ParsedArgs();
 
@@ -114,7 +124,8 @@ public final class CliOptions {
             throw new CodegenException(Messages.requiredOptionMissing(OPTION_OUTPUT));
         }
         validatePackageName(parsed.packageName);
-        if (!isUsableIdentifier(parsed.className)) {
+        validateOutputDirectory(parsed.output);
+        if (!isUsableIdentifier(parsed.className) || RESTRICTED_CLASS_NAMES.contains(parsed.className)) {
             throw new CodegenException(Messages.invalidClassName(parsed.className));
         }
         return new CliOptions(parsed);
@@ -140,16 +151,27 @@ public final class CliOptions {
         return expanded;
     }
 
-    /** A following {@code --flag} is another option, not a value — reject instead of silently consuming it. */
+    /**
+     * A following {@code --flag} is another option, not a value — reject instead of silently consuming it.
+     * A blank value usually comes from an unset variable in a CI script, so it is rejected as well.
+     */
     private static String requireValue(Iterator<String> remaining, String arg) {
         if (!remaining.hasNext()) {
             throw new CodegenException(Messages.missingValueForArgument(arg));
         }
         String value = remaining.next();
-        if (value.startsWith("--")) {
+        if (value.startsWith("--") || value.trim().isEmpty()) {
             throw new CodegenException(Messages.missingValueForArgument(arg));
         }
         return value;
+    }
+
+    private static void validateOutputDirectory(String output) {
+        try {
+            Paths.get(output);
+        } catch (InvalidPathException e) {
+            throw new CodegenException(Messages.invalidOutputDirectory(output));
+        }
     }
 
     private static void validatePackageName(String packageName) {
