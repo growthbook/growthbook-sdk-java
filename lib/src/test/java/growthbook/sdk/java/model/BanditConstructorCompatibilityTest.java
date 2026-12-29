@@ -8,6 +8,7 @@ import java.lang.reflect.Constructor;
 import java.util.HashSet;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -38,6 +39,12 @@ class BanditConstructorCompatibilityTest {
     void globalContextPreservesConstructorArities() {
         assertTrue(arities(GlobalContext.class).containsAll(setOf(7, 8)),
                 "missing GlobalContext constructor arities, found: " + arities(GlobalContext.class));
+    }
+
+    @Test
+    @DisplayName("Verify: ExperimentResult keeps its pre-bandit constructor as the only public one")
+    void experimentResultPreservesConstructorArity() {
+        assertEquals(setOf(12), arities(ExperimentResult.class));
     }
 
     private static Set<Integer> arities(Class<?> type) {
