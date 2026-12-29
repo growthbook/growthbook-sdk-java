@@ -8,6 +8,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 
 /**
  * The result of an {@link GrowthBook#run(Experiment)} call
@@ -89,6 +90,27 @@ public class ExperimentResult<ValueType> {
     Boolean stickyBucketUsed;
 
     /**
+     * When the assignment came from a contextual bandit rule, the id of the matched leaf
+     * ({@code -1} if none matched and fallback weights were used). {@code null} otherwise.
+     */
+    @Nullable
+    Integer leafId;
+
+    /**
+     * When the assignment came from a contextual bandit rule, the weights that were applied.
+     * {@code null} otherwise.
+     */
+    @Nullable
+    ArrayList<Double> variationWeights;
+
+    /**
+     * When the assignment came from a contextual bandit rule, the version of the backend-computed
+     * weights that produced this assignment. {@code null} otherwise.
+     */
+    @Nullable
+    Integer banditVersion;
+
+    /**
      * The result of running an {@link Experiment} given a specific {@link GBContext}
      *
      * @param value         The array value of the assigned variation
@@ -102,8 +124,8 @@ public class ExperimentResult<ValueType> {
      * @param name          The human-readable name of the assigned variation
      * @param bucket        The hash value used to assign a variation (double from 0 to 1)
      * @param passThrough   Used for holdout groups
+     * @param stickyBucketUsed If sticky bucketing was used to assign a variation
      */
-    @Builder
     public ExperimentResult(
             @Nullable ValueType value,
             @Nullable Integer variationId,
@@ -117,6 +139,31 @@ public class ExperimentResult<ValueType> {
             @Nullable Double bucket,
             @Nullable Boolean passThrough,
             @Nullable Boolean stickyBucketUsed
+    ) {
+        this(value, variationId, inExperiment, hashAttribute, hashValue, featureId, hashUsed,
+                key, name, bucket, passThrough, stickyBucketUsed, null, null, null);
+    }
+
+    /**
+     * Backs the builder, which is the way to create a result that carries contextual bandit data.
+     */
+    @Builder
+    private ExperimentResult(
+            @Nullable ValueType value,
+            @Nullable Integer variationId,
+            Boolean inExperiment,
+            @Nullable String hashAttribute,
+            @Nullable String hashValue,
+            @Nullable String featureId,
+            Boolean hashUsed,
+            @Nullable String key,
+            @Nullable String name,
+            @Nullable Double bucket,
+            @Nullable Boolean passThrough,
+            @Nullable Boolean stickyBucketUsed,
+            @Nullable Integer leafId,
+            @Nullable ArrayList<Double> variationWeights,
+            @Nullable Integer banditVersion
     ) {
         this.value = value;
         this.variationId = variationId;
@@ -135,6 +182,9 @@ public class ExperimentResult<ValueType> {
         this.bucket = bucket;
         this.passThrough = passThrough;
         this.stickyBucketUsed = stickyBucketUsed;
+        this.leafId = leafId;
+        this.variationWeights = variationWeights;
+        this.banditVersion = banditVersion;
     }
 
     // region Serialization
