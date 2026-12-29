@@ -12,21 +12,28 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * {@link OutputHandler} for {@code --check}: verifies the file on disk matches
  * the freshly generated source and reports drift as a unified diff on stderr.
  * Never writes anything. The comparison is CRLF-tolerant so autocrlf checkouts
  * do not report false drift.
+ *
+ * <p>Keeps no state of its own; when shared between threads, their reports may interleave.
  */
 public final class CheckAgainstFile implements OutputHandler {
 
     private final PrintStream out;
     private final PrintStream err;
 
+    /**
+     * @param out receives the confirmation that the file is up to date; must not be null
+     * @param err receives the drift report; must not be null
+     */
     public CheckAgainstFile(PrintStream out, PrintStream err) {
-        this.out = out;
-        this.err = err;
+        this.out = Objects.requireNonNull(out, "out must not be null");
+        this.err = Objects.requireNonNull(err, "err must not be null");
     }
 
     @Override

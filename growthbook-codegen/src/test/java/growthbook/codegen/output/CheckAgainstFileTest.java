@@ -18,6 +18,7 @@ import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CheckAgainstFileTest {
@@ -101,6 +102,27 @@ class CheckAgainstFileTest {
         assertEquals(ExitCodes.DRIFT, exitCode);
         assertTrue(text(err).contains("does not exist"), text(err));
         assertFalse(Files.exists(outputFile));
+    }
+
+    @Test
+    @DisplayName("Verify: a target that exists but cannot be read is an error, not drift")
+    void failsWhenTargetCannotBeRead() throws IOException {
+        // Given: a directory in place of the target file
+        Files.createDirectory(outputFile);
+
+        // When & Then
+        assertThrows(IOException.class, () -> check.handle(outputFile, RESULT));
+    }
+
+    @Test
+    @DisplayName("Verify: null streams are rejected on construction")
+    void rejectsNullStreams() {
+        // Given
+        PrintStream stream = new PrintStream(new ByteArrayOutputStream());
+
+        // When & Then
+        assertThrows(NullPointerException.class, () -> new CheckAgainstFile(null, stream));
+        assertThrows(NullPointerException.class, () -> new CheckAgainstFile(stream, null));
     }
 
     private void write(String content) throws IOException {
