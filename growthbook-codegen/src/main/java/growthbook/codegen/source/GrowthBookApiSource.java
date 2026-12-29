@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -27,6 +28,9 @@ import java.util.concurrent.TimeUnit;
  * <p>The API key is only ever sent as the {@code Authorization} header;
  * it must never appear in error messages or logs. Redirects are not followed
  * so the token cannot leak to a host other than the configured API host.
+ *
+ * <p>An instance keeps no state between fetches and can be shared between threads, provided the
+ * {@link Sleeper} passed to it is thread-safe; the default one is.
  */
 public final class GrowthBookApiSource implements FeatureDefinitionSource {
 
@@ -45,8 +49,9 @@ public final class GrowthBookApiSource implements FeatureDefinitionSource {
 
     /**
      * @param apiHost base URL of the GrowthBook API, e.g. {@code https://api.growthbook.io};
-     *                already parsed and validated by the caller
-     * @param apiKey  secret API token, sent as a Bearer token; surrounding whitespace is ignored
+     *                already parsed and validated by the caller; must not be null
+     * @param apiKey  secret API token, sent as a Bearer token; surrounding whitespace is ignored;
+     *                must not be null
      * @param project optional GrowthBook project id filter, may be null
      */
     public GrowthBookApiSource(HttpUrl apiHost, String apiKey, String project) {
@@ -56,16 +61,22 @@ public final class GrowthBookApiSource implements FeatureDefinitionSource {
     /**
      * Wiring constructor that also takes the {@link Sleeper} used between retry
      * attempts, so backoff behavior can be tested without real time passing.
+     *
+     * @param sleeper called on the fetching thread; must not be null, and must be thread-safe if this
+     *                instance is shared between threads
      */
     public GrowthBookApiSource(HttpUrl apiHost, String apiKey, String project, Sleeper sleeper) {
-        this.apiHost = apiHost;
-        this.apiKey = apiKey.trim();
+        this.apiHost = Objects.requireNonNull(apiHost, "apiHost must not be null");
+        this.apiKey = Objects.requireNonNull(apiKey, "apiKey must not be null").trim();
         this.project = project;
-        this.sleeper = sleeper;
+        this.sleeper = Objects.requireNonNull(sleeper, "sleeper must not be null");
         this.client = new OkHttpClient.Builder()
                 .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                // fetchPage owns the retries: OkHttp would otherwise repeat a failed request on the
+                // host's other addresses, beyond MAX_ATTEMPTS and without a delay
+                .retryOnConnectionFailure(false)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build();

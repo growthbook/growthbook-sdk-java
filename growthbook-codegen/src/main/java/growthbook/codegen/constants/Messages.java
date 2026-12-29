@@ -46,6 +46,10 @@ public final class Messages {
         return "Failed to parse GrowthBook API response: " + reason;
     }
 
+    public static String unexpectedFieldType(String field, String expected) {
+        return "Unexpected GrowthBook API response: '" + field + "' must be " + expected;
+    }
+
     public static String missingFeaturesArray() {
         return "Unexpected GrowthBook API response: missing 'features' array";
     }

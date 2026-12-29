@@ -3,6 +3,7 @@ package growthbook.codegen.source;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import growthbook.codegen.exception.CodegenException;
 import growthbook.codegen.model.FeatureDefinition;
@@ -11,9 +12,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -199,6 +203,49 @@ class GrowthBookApiSourceTest {
         assertEquals(3, requestCount());
         assertEquals(Arrays.asList(0L, 500L), sleeper.delays,
                 "expected the numeric Retry-After first, then exponential backoff");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = Fault.class, names = {"CONNECTION_RESET_BY_PEER", "MALFORMED_RESPONSE_CHUNK"})
+    @DisplayName("Verify: a connection reset or a truncated body is retried and the fetch recovers")
+    void recoversFromIoErrors(Fault fault) {
+        // Given
+        respondInSequence(
+                aResponse().withFault(fault),
+                aResponse().withFault(fault),
+                okJson("{\"features\":[{\"id\":\"theme\",\"valueType\":\"string\"}],\"hasMore\":false}"));
+
+        // When
+        List<FeatureDefinition> features = source(null).fetchFeatures();
+
+        // Then
+        assertEquals(Collections.singletonList(new FeatureDefinition("theme", "string", false)), features);
+        assertEquals(3, requestCount());
+        assertEquals(Arrays.asList(250L, 500L), sleeper.delays);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = Fault.class, names = {"CONNECTION_RESET_BY_PEER", "MALFORMED_RESPONSE_CHUNK"})
+    @DisplayName("Verify: persistent I/O errors fail clearly after exhausting all retry attempts")
+    void failsClearlyOnIoErrorAfterExhaustingRetries(Fault fault) {
+        // Given
+        server.stubFor(get(urlPathEqualTo(FEATURES_PATH)).willReturn(aResponse().withFault(fault)));
+
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class, () -> source(null).fetchFeatures());
+        assertTrue(e.getMessage().contains(apiHost().toString()));
+        assertFalse(e.getMessage().contains(API_KEY), "token must never appear in error messages");
+        assertEquals(3, requestCount());
+        assertEquals(Arrays.asList(250L, 500L), sleeper.delays);
+    }
+
+    @Test
+    @DisplayName("Verify: a null host, token or sleeper is rejected on construction")
+    void rejectsNullConstructorArguments() {
+        // When & Then
+        assertThrows(NullPointerException.class, () -> new GrowthBookApiSource(null, API_KEY, null, sleeper));
+        assertThrows(NullPointerException.class, () -> new GrowthBookApiSource(apiHost(), null, null, sleeper));
+        assertThrows(NullPointerException.class, () -> new GrowthBookApiSource(apiHost(), API_KEY, null, null));
     }
 
     @Test
