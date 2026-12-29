@@ -85,4 +85,25 @@ public class TransformationUtil {
             return new JsonObject();
         }
     }
+
+    /**
+     * <b>INTERNAL:</b> shallow-merges {@code changes} into a copy of {@code current}: new keys are
+     * added, existing keys are overwritten, other keys are kept, and a key whose value is JSON
+     * {@code null} is removed. Nested objects are replaced as a whole. Neither argument is modified.
+     *
+     * @param current the attributes to start from
+     * @param changes the attributes to apply
+     * @return a new object holding the merged attributes
+     */
+    public static JsonObject mergeAttributes(JsonObject current, JsonObject changes) {
+        JsonObject merged = current.deepCopy();
+        for (Map.Entry<String, JsonElement> entry : changes.deepCopy().entrySet()) {
+            if (entry.getValue().isJsonNull()) {
+                merged.remove(entry.getKey());
+            } else {
+                merged.add(entry.getKey(), entry.getValue());
+            }
+        }
+        return merged;
+    }
 }

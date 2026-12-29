@@ -36,6 +36,7 @@ import growthbook.sdk.java.multiusermode.configurations.Options;
 import growthbook.sdk.java.multiusermode.configurations.UserContext;
 import growthbook.sdk.java.multiusermode.usage.FeatureUsageCallbackAdapter;
 import growthbook.sdk.java.multiusermode.usage.TrackingCallbackAdapter;
+import growthbook.sdk.java.multiusermode.util.TransformationUtil;
 import growthbook.sdk.java.plugin.PluginRegistry;
 import growthbook.sdk.java.stickyBucketing.InMemoryStickyBucketServiceImpl;
 import growthbook.sdk.java.stickyBucketing.StickyBucketDocWriter;
@@ -328,6 +329,37 @@ public class GrowthBook implements IGrowthBook {
         this.attributeOverrides = this.context.getAttributes();
         refreshStickyBucketService(null);
         initializeEvalContext();
+    }
+
+    /**
+     * Shallow-merges the supplied attributes into the current user attributes, with the same rules as
+     * {@link growthbook.sdk.java.multiusermode.GrowthBookClient#updateGlobalAttributes(String)}:
+     * new keys are added, existing keys are overwritten, other keys are kept, and a key whose value is
+     * JSON {@code null} is removed. Nested objects are replaced as a whole.
+     *
+     * <p>A merge that is applied has the same effects as {@link #setAttributes(String)}: sticky bucket
+     * documents are loaded again and, with remote evaluation, features are requested again.
+     *
+     * @param attributesJsonString JSON object string of attributes to merge in; {@code null},
+     *                             malformed or empty input changes nothing
+     */
+    @Override
+    public void updateAttributes(@Nullable String attributesJsonString) {
+        updateAttributes(TransformationUtil.transformAttributes(attributesJsonString));
+    }
+
+    /**
+     * {@link JsonObject} overload of {@link #updateAttributes(String)}, with the same rules.
+     *
+     * @param attributes attributes to merge in; not modified. {@code null} or empty changes nothing
+     */
+    @Override
+    public void updateAttributes(@Nullable JsonObject attributes) {
+        if (attributes == null || attributes.isEmpty()) {
+            return;
+        }
+        JsonObject current = this.context.getAttributes() == null ? new JsonObject() : this.context.getAttributes();
+        setAttributes(TransformationUtil.mergeAttributes(current, attributes).toString());
     }
 
     public void setUrl(String url) {
