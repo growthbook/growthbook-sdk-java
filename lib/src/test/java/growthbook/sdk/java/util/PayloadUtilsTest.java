@@ -11,6 +11,8 @@ import growthbook.sdk.java.model.GBContext;
 import growthbook.sdk.java.model.OptionalField;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -209,6 +211,33 @@ class PayloadUtilsTest {
         assertEquals(PayloadUtils.parsePayload("{\"country\":\"US\"}"), experiments.get(0).getConditionJson());
         assertNull(experiments.get(1).getConditionJson());
         assertEquals(payloadBefore, payload);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {
+            "\"ranges\":[{}]",
+            "\"ranges\":[[0]]",
+            "\"ranges\":[[null,1]]",
+            "\"ranges\":[[\"a\",\"b\"]]",
+            "\"ranges\":{}",
+            "\"namespace\":{}",
+            "\"namespace\":[\"ns\"]"
+    })
+    @DisplayName("Verify: extractExperiments skips a malformed experiment and keeps the valid ones around it")
+    void extractExperimentsSkipsMalformedExperiment(String malformedField) {
+        // Given
+        JsonObject payload = PayloadUtils.parsePayload(
+                "{\"experiments\":[{\"key\":\"before\",\"variations\":[0,1],\"ranges\":[[0,0.5],[0.5,1]]},"
+                        + "{\"key\":\"malformed\",\"variations\":[0,1]," + malformedField + "},"
+                        + "{\"key\":\"after\",\"variations\":[0,1]}]}");
+
+        // When
+        List<Experiment<?>> experiments = PayloadUtils.extractExperiments(payload);
+
+        // Then
+        assertEquals(2, experiments.size());
+        assertEquals("before", experiments.get(0).getKey());
+        assertEquals("after", experiments.get(1).getKey());
     }
 
     @Test
