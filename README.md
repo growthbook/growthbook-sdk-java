@@ -125,8 +125,9 @@ Map<String, ExperimentResult<?>> results = gb.getAllResults(); // GrowthBook onl
 used only to decrypt and is never logged. `getExperiments()` returns the payload's `experiments` array,
 which only the features endpoint delivers — it is empty for a single-context `GrowthBook` (whose state
 comes from the `GBContext`) and in remote-eval mode. `getAllResults()` is available on `GrowthBook` only.
-It holds the last result of each experiment you run via `run(...)` (feature-triggered experiments are
-not tracked) and is cleared by `GrowthBook.destroy()`. `GrowthBookClient` does not offer it: the client
+It holds the last result of each experiment evaluated so far — run directly via `run(...)` or triggered
+by a feature rule, including experiments assigned by remote evaluation, whether or not the user was
+bucketed in — and is cleared by `GrowthBook.destroy()`. `GrowthBookClient` does not offer it: the client
 is shared by all users, so a client-wide result map would mix users and expose one user's identifier
 (`hashValue`) to code handling another.
 
