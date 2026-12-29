@@ -10,10 +10,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.sql.DataSource;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
 class JdbcGbCacheManagerTest {
@@ -118,6 +125,38 @@ class JdbcGbCacheManagerTest {
         assertThrows(FeatureCacheException.class, () -> manager.loadCache(KEY));
     }
 
+    @Test
+    @DisplayName("Verify: losing the insert race to a concurrent writer updates its row, even when a failed statement aborts the transaction")
+    void saveSucceedsWhenAConcurrentWriterInsertsFirst() {
+        // Given another writer that stores the key between this manager's UPDATE and INSERT
+        JdbcDataSource dataSource = freshDataSource();
+        JdbcGbCacheManager otherWriter = manager(dataSource, new MutableClock(1_000L));
+        JdbcGbCacheManager manager = manager(
+                new AbortingDataSource(dataSource, () -> otherWriter.saveContent(KEY, "{}")).proxy(),
+                new MutableClock(5_000L));
+
+        // When
+        manager.saveContent(KEY, PAYLOAD);
+
+        // Then
+        assertEquals(PAYLOAD, manager.loadCache(KEY));
+        assertEquals(Long.valueOf(5_000L), manager.getLastUpdatedMillis(KEY));
+    }
+
+    @Test
+    @DisplayName("Verify: an insert that fails without a concurrent writer surfaces as FeatureCacheException and stores nothing")
+    void failedInsertSurfacesAsFeatureCacheException() {
+        // Given a key longer than the cache_key column
+        JdbcGbCacheManager manager = manager(freshDataSource(), new MutableClock(1_000L));
+        char[] chars = new char[256];
+        Arrays.fill(chars, 'k');
+        String tooLongKey = new String(chars);
+
+        // When & Then
+        assertThrows(FeatureCacheException.class, () -> manager.saveContent(tooLongKey, PAYLOAD));
+        assertNull(manager.loadCache(tooLongKey));
+    }
+
     private JdbcGbCacheManager manager(DataSource dataSource, Clock clock) {
         return JdbcGbCacheManager.builder(dataSource).clock(clock).buildManager();
     }
@@ -126,6 +165,78 @@ class JdbcGbCacheManagerTest {
         JdbcDataSource dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:gb_" + DB_SEQ.incrementAndGet() + ";DB_CLOSE_DELAY=-1");
         return dataSource;
+    }
+
+    /**
+     * Wraps a {@link DataSource} so its transactions behave like PostgreSQL's: after a statement
+     * fails, every further statement is rejected until the transaction is rolled back. Runs {@code
+     * beforeInsert} right before each {@code INSERT} to simulate a concurrent writer.
+     */
+    private static final class AbortingDataSource {
+        private final DataSource delegate;
+        private final Runnable beforeInsert;
+        private boolean aborted;
+
+        AbortingDataSource(DataSource delegate, Runnable beforeInsert) {
+            this.delegate = delegate;
+            this.beforeInsert = beforeInsert;
+        }
+
+        DataSource proxy() {
+            return proxy(DataSource.class, (method, args) -> {
+                Object result = invoke(delegate, method, args);
+                return result instanceof Connection ? connection((Connection) result) : result;
+            });
+        }
+
+        private Connection connection(Connection connection) {
+            return proxy(Connection.class, (method, args) -> {
+                Object result = invoke(connection, method, args);
+                if ("rollback".equals(method.getName())) {
+                    aborted = false;
+                }
+                return result instanceof PreparedStatement
+                        ? statement((PreparedStatement) result, ((String) args[0]).startsWith("INSERT"))
+                        : result;
+            });
+        }
+
+        private PreparedStatement statement(PreparedStatement statement, boolean insert) {
+            return proxy(PreparedStatement.class, (method, args) -> {
+                if (!method.getName().startsWith("execute")) {
+                    return invoke(statement, method, args);
+                }
+                if (aborted) {
+                    throw new SQLException("current transaction is aborted", "25P02");
+                }
+                if (insert) {
+                    beforeInsert.run();
+                }
+                try {
+                    return invoke(statement, method, args);
+                } catch (SQLException e) {
+                    aborted = true;
+                    throw e;
+                }
+            });
+        }
+
+        private static Object invoke(Object target, Method method, Object[] args) throws Throwable {
+            try {
+                return method.invoke(target, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        }
+
+        private static <T> T proxy(Class<T> type, Call call) {
+            return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                    (proxy, method, args) -> call.invoke(method, args)));
+        }
+
+        private interface Call {
+            Object invoke(Method method, Object[] args) throws Throwable;
+        }
     }
 
     /** Deterministic, advanceable clock so tests assert exact {@code updated_at} values. */

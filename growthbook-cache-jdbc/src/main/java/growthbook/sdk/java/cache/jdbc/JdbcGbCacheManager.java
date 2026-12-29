@@ -30,6 +30,8 @@ import java.time.Clock;
  * );
  * </pre>
  *
+ * <p>The table must be used by this adapter only: {@link #clearCache()} deletes every row in it.
+ *
  * <p>Thread-safe: every operation borrows and returns its own pooled connection.
  */
 public final class JdbcGbCacheManager implements GbCacheManager {
@@ -96,8 +98,10 @@ public final class JdbcGbCacheManager implements GbCacheManager {
 
     /**
      * Portable, concurrency-tolerant upsert: try {@code UPDATE}; if it matched nothing, {@code
-     * INSERT}; if a concurrent writer won the insert race (duplicate key), fall back to {@code
-     * UPDATE}. Avoids engine-specific {@code MERGE}/{@code ON CONFLICT} syntax.
+     * INSERT}; if a concurrent writer won the insert race (duplicate key), roll back and fall back
+     * to {@code UPDATE}. The rollback is required on engines such as PostgreSQL, which reject every
+     * statement in a transaction after one has failed. Avoids engine-specific {@code MERGE}/{@code
+     * ON CONFLICT} syntax.
      */
     private void upsert(Connection connection, String key, String data) throws SQLException {
         long now = clock.millis();
@@ -110,6 +114,7 @@ public final class JdbcGbCacheManager implements GbCacheManager {
             insert.setLong(3, now);
             insert.executeUpdate();
         } catch (SQLException insertRace) {
+            connection.rollback();
             if (update(connection, key, data, now) == 0) {
                 throw insertRace;
             }

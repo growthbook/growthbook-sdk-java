@@ -284,6 +284,8 @@ CREATE TABLE gb_cache (
 );
 ```
 
+Use the table for this adapter only: clearing the cache deletes every row in it.
+
 ### STALE_WHILE_REVALIDATE (default)
 
 With the SWR strategy, the repository will:

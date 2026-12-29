@@ -32,8 +32,8 @@ dependencies {
     // JDBC only needs the JDK (java.sql / javax.sql). The consumer supplies the DataSource and driver.
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.8.2'
-    // H2 1.4.200 is the last line that still runs on Java 8 (the CI matrix builds this module on 8).
-    testImplementation 'com.h2database:h2:1.4.200'
+    // H2 2.2.x is the last line that still runs on Java 8 (the CI matrix builds this module on 8).
+    testImplementation 'com.h2database:h2:2.2.224'
 }
 
 java {
