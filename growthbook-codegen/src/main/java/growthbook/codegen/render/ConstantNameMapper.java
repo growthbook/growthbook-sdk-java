@@ -13,7 +13,7 @@ import java.util.TreeSet;
 
 /**
  * Maps feature keys (kebab/dot/slash-case) to SCREAMING_SNAKE_CASE Java constant names.
- * Pure string transformation — no I/O.
+ * Pure string transformation — no I/O and no state, so safe to call from several threads.
  */
 public final class ConstantNameMapper {
 
@@ -28,6 +28,7 @@ public final class ConstantNameMapper {
      * Non-alphanumeric characters become underscores, runs of underscores collapse,
      * and names starting with a digit get an {@code F_} prefix.
      *
+     * @param featureKey must not be null
      * @throws CodegenException when the key produces an empty name or the reserved name {@code ALL}
      */
     public static String toConstantName(String featureKey) {
@@ -61,6 +62,7 @@ public final class ConstantNameMapper {
      * Maps each feature key to its constant name, failing if a key is repeated or two keys map to
      * the same name.
      *
+     * @param featureKeys neither the list nor its elements may be null
      * @return map from feature key to constant name, in input order
      * @throws CodegenException listing the repeated keys, or all colliding source keys if names are
      *                          not unique
