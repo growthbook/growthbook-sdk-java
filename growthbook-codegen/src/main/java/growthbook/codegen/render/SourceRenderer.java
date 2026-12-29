@@ -1,12 +1,16 @@
 package growthbook.codegen.render;
 
+import growthbook.codegen.constants.Messages;
 import growthbook.codegen.exception.CodegenException;
 import growthbook.codegen.model.FeatureDefinition;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -21,10 +25,32 @@ import java.util.TreeSet;
 public final class SourceRenderer {
 
     /**
+     * Simple names the generated source refers to. A generated class with one of these names would
+     * shadow the type or clash with its import.
+     */
+    private static final Set<String> USED_TYPE_NAMES = usedTypeNames();
+
+    private static Set<String> usedTypeNames() {
+        Set<String> names = new HashSet<>(Arrays.asList("TypedKey", "List", "Collections", "Arrays", "Deprecated"));
+        for (TypeMapping mapping : TypeMapping.values()) {
+            names.add(mapping.getJavaType());
+        }
+        return names;
+    }
+
+    /**
+     * A conflicting class name is rejected even when the given features do not use the type, so that
+     * adding a feature later cannot break an existing setup.
+     *
      * @return the generated source together with any skipped (unsupported) features
-     * @throws CodegenException when feature keys map to invalid, reserved or colliding constant names
+     * @throws CodegenException when the class name conflicts with a type the generated source uses,
+     *                          or feature keys are repeated or map to invalid, reserved or colliding
+     *                          constant names
      */
     public RenderResult render(String packageName, String className, List<FeatureDefinition> features) {
+        if (USED_TYPE_NAMES.contains(className)) {
+            throw new CodegenException(Messages.conflictingClassName(className));
+        }
         List<FeatureDefinition> sorted = new ArrayList<>(features);
         sorted.sort(Comparator.comparing(FeatureDefinition::getKey));
 
