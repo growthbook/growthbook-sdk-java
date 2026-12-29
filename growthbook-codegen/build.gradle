@@ -37,7 +37,14 @@ configurations {
 }
 
 dependencies {
+    // https://mvnrepository.com/artifact/com.google.code.gson/gson
+    implementation 'com.google.code.gson:gson:2.12.1'
+
+    // https://square.github.io/okhttp
+    implementation 'com.squareup.okhttp3:okhttp:5.4.0'
+
     testImplementation 'org.junit.jupiter:junit-jupiter:5.8.2'
+    testImplementation 'com.github.tomakehurst:wiremock-jre8:2.35.0'
 
     generatedSourceClasspath project(':lib')
 }
