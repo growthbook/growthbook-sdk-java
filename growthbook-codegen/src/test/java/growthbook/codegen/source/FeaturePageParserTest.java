@@ -4,6 +4,9 @@ import growthbook.codegen.exception.CodegenException;
 import growthbook.codegen.model.FeatureDefinition;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -121,5 +124,51 @@ class FeaturePageParserTest {
         // When & Then
         assertThrows(CodegenException.class,
                 () -> FeaturePageParser.parse("{\"features\":[\"just-a-string\"],\"hasMore\":false}"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"1", "\"true\"", "\"yes\"", "[true]", "{}"})
+    @DisplayName("Verify: a hasMore that is not a boolean fails instead of ending the pagination early")
+    void rejectsNonBooleanHasMore(String hasMore) {
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class,
+                () -> FeaturePageParser.parse("{\"features\":[],\"hasMore\":" + hasMore + "}"));
+        assertTrue(e.getMessage().contains("hasMore"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"2.9", "1e10", "4294967298", "2147483648", "-1", "\"7\"", "true", "[7]", "{}"})
+    @DisplayName("Verify: a nextOffset that is not a non-negative whole number in the int range fails")
+    void rejectsInvalidNextOffset(String nextOffset) {
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class,
+                () -> FeaturePageParser.parse("{\"features\":[],\"hasMore\":true,\"nextOffset\":" + nextOffset + "}"));
+        assertTrue(e.getMessage().contains("nextOffset"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {
+            "id          | {\"id\":7}",
+            "id          | {\"id\":[\"theme\"]}",
+            "valueType   | {\"id\":\"theme\",\"valueType\":true}",
+            "description | {\"id\":\"theme\",\"description\":{}}",
+            "archived    | {\"id\":\"theme\",\"archived\":\"yes\"}",
+            "archived    | {\"id\":\"theme\",\"archived\":0}"})
+    @DisplayName("Verify: a feature field of the wrong JSON type fails, naming the field")
+    void rejectsFeatureFieldOfWrongType(String field, String feature) {
+        // When & Then
+        CodegenException e = assertThrows(CodegenException.class,
+                () -> FeaturePageParser.parse("{\"features\":[" + feature + "],\"hasMore\":false}"));
+        assertTrue(e.getMessage().contains("'" + field + "'"));
+    }
+
+    @Test
+    @DisplayName("Verify: the largest int is accepted as nextOffset")
+    void acceptsLargestNextOffset() {
+        // When
+        FeaturePage page = FeaturePageParser.parse("{\"features\":[],\"hasMore\":true,\"nextOffset\":2147483647}");
+
+        // Then
+        assertEquals(Integer.valueOf(Integer.MAX_VALUE), page.nextOffset);
     }
 }

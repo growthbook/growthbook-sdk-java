@@ -7,7 +7,8 @@ import java.util.List;
 
 /**
  * The outcome of rendering: the generated source plus the features that were
- * skipped because their value type has no {@link TypeMapping}.
+ * skipped because their value type has no {@link TypeMapping}. No getter returns null, and the list of
+ * skipped features is unmodifiable.
  */
 public final class RenderResult {
 

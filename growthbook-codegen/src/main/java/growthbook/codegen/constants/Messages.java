@@ -1,6 +1,7 @@
 package growthbook.codegen.constants;
 
 import java.nio.file.Path;
+import java.util.Collection;
 
 /**
  * Every user-facing message of the tool in one place, so wording stays
@@ -10,6 +11,10 @@ import java.nio.file.Path;
 public final class Messages {
 
     private Messages() {
+    }
+
+    public static String invalidApiKey() {
+        return "The value of " + EnvVars.API_KEY + " contains characters that cannot be sent in an HTTP header.";
     }
 
     public static String authenticationFailed(int httpCode) {
@@ -42,6 +47,10 @@ public final class Messages {
         return "Failed to parse GrowthBook API response: " + reason;
     }
 
+    public static String unexpectedFieldType(String field, String expected) {
+        return "Unexpected GrowthBook API response: '" + field + "' must be " + expected;
+    }
+
     public static String missingFeaturesArray() {
         return "Unexpected GrowthBook API response: missing 'features' array";
     }
@@ -56,6 +65,14 @@ public final class Messages {
 
     public static String emptyConstantName(String featureKey) {
         return "Feature key '" + featureKey + "' produces an empty constant name";
+    }
+
+    public static String repeatedFeatureKeys(Collection<String> featureKeys) {
+        return "Feature keys defined more than once: " + featureKeys;
+    }
+
+    public static String conflictingClassName(String className) {
+        return "Class name " + className + " conflicts with a type used in the generated source; choose another name";
     }
 
     public static String constantNameCollisions(String collisions) {

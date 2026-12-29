@@ -1,12 +1,17 @@
 package growthbook.codegen.render;
 
+import growthbook.codegen.constants.Messages;
 import growthbook.codegen.exception.CodegenException;
 import growthbook.codegen.model.FeatureDefinition;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -17,14 +22,46 @@ import java.util.TreeSet;
  * <p>The output is a final class rather than an enum on purpose: an enum cannot
  * carry a distinct generic type per constant, which would destroy the type safety
  * {@code TypedKey} provides.
+ *
+ * <p>Stateless, so one instance can be shared between threads.
  */
 public final class SourceRenderer {
 
     /**
-     * @return the generated source together with any skipped (unsupported) features
-     * @throws CodegenException when feature keys map to invalid, reserved or colliding constant names
+     * Simple names the generated source refers to. A generated class with one of these names would
+     * shadow the type or clash with its import.
+     */
+    private static final Set<String> USED_TYPE_NAMES = usedTypeNames();
+
+    private static Set<String> usedTypeNames() {
+        Set<String> names = new HashSet<>(Arrays.asList("TypedKey", "List", "Collections", "Arrays", "Deprecated"));
+        for (TypeMapping mapping : TypeMapping.values()) {
+            names.add(mapping.getJavaType());
+        }
+        return names;
+    }
+
+    /**
+     * A conflicting class name is rejected even when the given features do not use the type, so that
+     * adding a feature later cannot break an existing setup.
+     *
+     * @param packageName package of the generated class; must not be null and is not validated here
+     * @param className   simple name of the generated class; must not be null
+     * @param features    definitions to render, in any order; neither the list nor its elements may be
+     *                    null; the list is not modified
+     * @return the generated source together with any skipped (unsupported) features; never null
+     * @throws NullPointerException when an argument or a list element is null
+     * @throws CodegenException when the class name conflicts with a type the generated source uses,
+     *                          or feature keys are repeated or map to invalid, reserved or colliding
+     *                          constant names
      */
     public RenderResult render(String packageName, String className, List<FeatureDefinition> features) {
+        Objects.requireNonNull(packageName, "packageName must not be null");
+        Objects.requireNonNull(className, "className must not be null");
+        Objects.requireNonNull(features, "features must not be null");
+        if (USED_TYPE_NAMES.contains(className)) {
+            throw new CodegenException(Messages.conflictingClassName(className));
+        }
         List<FeatureDefinition> sorted = new ArrayList<>(features);
         sorted.sort(Comparator.comparing(FeatureDefinition::getKey));
 
@@ -126,6 +163,7 @@ public final class SourceRenderer {
      * escaped, {@code *}{@code /} is neutralized and backslashes become entities —
      * javac processes {@code \\u} unicode escapes even inside comments, so a raw
      * backslash (e.g. a Windows path) could otherwise make the emitted file uncompilable.
+     * {@code @} becomes an entity too, so text such as {@code @owner} is not read as a Javadoc tag.
      *
      * @return sanitized single-line Javadoc text, or null when there is nothing to render
      */
@@ -139,6 +177,7 @@ public final class SourceRenderer {
         }
         return text.replace("&", "&amp;")
                 .replace("\\", "&#92;")
+                .replace("@", "&#64;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;")
                 .replace("*/", "*&#47;");
