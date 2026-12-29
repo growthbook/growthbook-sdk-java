@@ -93,6 +93,21 @@ class CliEndToEndTest {
         }
     }
 
+    /**
+     * Runs up to the point where the features would be fetched: a token that cannot be sent as a header
+     * stops the run after the host check and before any DNS lookup or request, so hosts other than
+     * WireMock can be used.
+     */
+    private RunResult runCliWithoutFetching(String apiHost) {
+        RunResult result = runCli(Collections.singletonMap(EnvVars.API_KEY, "test\ntoken"),
+                "--api-host", apiHost,
+                "--package", "com.example.flags",
+                "--output", outputDir.toString());
+        assertEquals(ExitCodes.ERROR, result.exitCode);
+        assertTrue(result.err.contains("cannot be sent in an HTTP header"), result.err);
+        return result;
+    }
+
     private String[] defaultArgs(String... extra) {
         String[] base = {
                 "--api-host", apiHost(),
@@ -436,13 +451,9 @@ class CliEndToEndTest {
     @DisplayName("Verify: a plain-http non-loopback API host prints an insecure-transport warning")
     void warnsWhenApiHostIsPlainHttpOnNonLoopbackHost() {
         // When
-        RunResult result = runCli(
-                "--api-host", "http://api.internal.invalid",
-                "--package", "com.example.flags",
-                "--output", outputDir.toString());
+        RunResult result = runCliWithoutFetching("http://api.internal.invalid");
 
         // Then
-        assertEquals(ExitCodes.ERROR, result.exitCode, "unresolvable host must fail");
         assertTrue(result.err.contains("plain HTTP"), "expected an insecure-host warning");
     }
 
@@ -450,10 +461,7 @@ class CliEndToEndTest {
     @DisplayName("Verify: a plain-http host that merely starts with 'localhost' still warns")
     void warnsWhenPlainHttpHostMerelyStartsWithLocalhost() {
         // When
-        RunResult result = runCli(
-                "--api-host", "http://localhost.internal.invalid",
-                "--package", "com.example.flags",
-                "--output", outputDir.toString());
+        RunResult result = runCliWithoutFetching("http://localhost.internal.invalid");
 
         // Then
         assertTrue(result.err.contains("plain HTTP"),
