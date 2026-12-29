@@ -20,6 +20,7 @@ if (hasProperty('mavenCentral')) {
             'growthbook-cache-caffeine': 'growthbook-sdk-java-cache-caffeine',
             'growthbook-cache-jcache'  : 'growthbook-sdk-java-cache-jcache',
             'growthbook-cache-redis'   : 'growthbook-sdk-java-cache-redis',
+            'growthbook-cache-jdbc'    : 'growthbook-sdk-java-cache-jdbc',
     ]
 
     // `sub.` is explicit throughout: a bare `apply` in here resolves to this root script.
