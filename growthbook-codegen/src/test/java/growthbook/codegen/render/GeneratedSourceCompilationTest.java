@@ -59,7 +59,7 @@ class GeneratedSourceCompilationTest {
 
     @Test
     @DisplayName("Verify: Javadoc builds when descriptions contain text that looks like Javadoc tags or HTML")
-    void buildsJavadocWithTagLikeDescriptions() {
+    void buildsJavadocWithTagLikeDescriptions() throws ClassNotFoundException {
         // Given
         String source = render("Features", Arrays.asList(
                 new FeatureDefinition("block-tag", "string", false, "@owner checkout"),
@@ -71,13 +71,26 @@ class GeneratedSourceCompilationTest {
         StringWriter output = new StringWriter();
 
         // When
-        boolean built = javadoc.getTask(output, null, null, null,
+        boolean built = javadoc.getTask(output, null, null, standardDoclet(javadoc),
                 Arrays.asList("-quiet", "-d", outputDir.toString(), "-classpath", sdkClasspath()),
                 Collections.singletonList(new SourceFile("com/example/flags/Features.java", source)))
                 .call();
 
         // Then
         assertTrue(built, () -> output + "\n" + source);
+    }
+
+    /**
+     * The JDK 8 tool looks its default doclet up on the application classpath, where {@code tools.jar}
+     * is missing, so there the doclet is taken from the tool's own class loader.
+     *
+     * @return the doclet to run, or null to use the tool's default
+     */
+    private static Class<?> standardDoclet(DocumentationTool javadoc) throws ClassNotFoundException {
+        if (!"1.8".equals(System.getProperty("java.specification.version"))) {
+            return null;
+        }
+        return Class.forName("com.sun.tools.doclets.standard.Standard", true, javadoc.getClass().getClassLoader());
     }
 
     private static String render(String className, List<FeatureDefinition> features) {
