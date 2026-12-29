@@ -71,6 +71,11 @@ public final class Messages {
         return "Feature keys defined more than once: " + featureKeys;
     }
 
+    public static String tooManyFeatures(int count, int maximum) {
+        return "Cannot generate " + count + " constants: a Java class can hold at most " + maximum
+                + " of them. Generate a class per project instead.";
+    }
+
     public static String conflictingClassName(String className) {
         return "Class name " + className + " conflicts with a type used in the generated source; choose another name";
     }

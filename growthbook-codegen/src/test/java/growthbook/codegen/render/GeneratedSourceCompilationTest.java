@@ -4,18 +4,28 @@ import growthbook.codegen.model.FeatureDefinition;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.tools.DocumentationTool;
 import javax.tools.JavaCompiler;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.ToolProvider;
+import java.io.File;
 import java.io.StringWriter;
+import java.net.MalformedURLException;
 import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,6 +67,28 @@ class GeneratedSourceCompilationTest {
                 new FeatureDefinition("line\nbreak\ttab\u0001ctrl", "string", false, "Two\nlines")));
     }
 
+    @ParameterizedTest(name = "{0} features")
+    @ValueSource(ints = {1_000, 1_001, 5_000})
+    @DisplayName("Verify: a large class compiles, and ALL holds every constant once it is loaded")
+    void compilesAndLoadsLargeFeatureSets(int count) throws Exception {
+        // Given: json constants need the most bytecode each, so they reach the method size limit first
+        List<FeatureDefinition> features = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            features.add(new FeatureDefinition("feature-" + i, "json", false));
+        }
+
+        // When
+        assertCompiles("Features", features);
+
+        // Then
+        try (URLClassLoader loader = new URLClassLoader(classpathUrls(), null)) {
+            List<?> all = (List<?>) loader.loadClass("com.example.flags.Features").getField("ALL").get(null);
+            assertEquals(count, all.size());
+            assertEquals(count, new HashSet<>(all).size());
+            assertFalse(all.contains(null));
+        }
+    }
+
     @Test
     @DisplayName("Verify: Javadoc builds when descriptions contain text that looks like Javadoc tags or HTML")
     void buildsJavadocWithTagLikeDescriptions() throws ClassNotFoundException {
@@ -91,6 +123,15 @@ class GeneratedSourceCompilationTest {
             return null;
         }
         return Class.forName("com.sun.tools.doclets.standard.Standard", true, javadoc.getClass().getClassLoader());
+    }
+
+    private URL[] classpathUrls() throws MalformedURLException {
+        List<URL> urls = new ArrayList<>();
+        urls.add(outputDir.toUri().toURL());
+        for (String entry : sdkClasspath().split(File.pathSeparator)) {
+            urls.add(new File(entry).toURI().toURL());
+        }
+        return urls.toArray(new URL[0]);
     }
 
     private static String render(String className, List<FeatureDefinition> features) {
